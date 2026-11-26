@@ -425,7 +425,12 @@ mod upgrade_tests {
     conn.execute_batch(
       "INSERT INTO vocab_note (word_key, word, body, source, created_at, updated_at) VALUES ('k', 'k', 'n', '词库', 't', 't');
        INSERT INTO vocab_example (word_key, word, sentence, source, created_at) VALUES ('k', 'k', 'A k.', '自己写', 't');
-       DROP TABLE vocab_definition_en; PRAGMA user_version = 12;",
+       DROP TABLE vocab_definition_en;
+       ALTER TABLE vocab_example DROP COLUMN clip_end;
+       ALTER TABLE vocab_example DROP COLUMN clip_start;
+       ALTER TABLE vocab_example DROP COLUMN clip_video_name;
+       ALTER TABLE vocab_example DROP COLUMN clip_video_id;
+       PRAGMA user_version = 12;",
     ).unwrap();
     schema::migrate(&conn).unwrap();
     let n = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();

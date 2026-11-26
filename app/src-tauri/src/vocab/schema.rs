@@ -2,7 +2,7 @@ use chrono::{Local, SecondsFormat, Utc};
 use rusqlite::{Connection, Error, ffi};
 use std::path::{Path, PathBuf};
 
-pub const SCHEMA_VERSION: i32 = 15;
+pub const SCHEMA_VERSION: i32 = 16;
 
 const CREATE_V1_SCHEMA: &str = r#"
 CREATE TABLE upgrade_entry (
@@ -456,6 +456,18 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
   if version <= 14 {
     migrate_v15(conn)?;
   }
+  if version <= 15 {
+    // 100 听力原句：只补可空列，保留 source 的 CHECK 和全部老数据，旧版同步时可丢掉这些列。
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+      "ALTER TABLE vocab_example ADD COLUMN clip_video_id TEXT;
+       ALTER TABLE vocab_example ADD COLUMN clip_video_name TEXT;
+       ALTER TABLE vocab_example ADD COLUMN clip_start REAL;
+       ALTER TABLE vocab_example ADD COLUMN clip_end REAL;",
+    )?;
+    tx.pragma_update(None, "user_version", 16)?;
+    tx.commit()?;
+  }
   Ok(())
 }
 
@@ -577,10 +589,10 @@ mod tests {
     Ok(())
   }
 
-  /// 快照比较用：列出除 071 新增的 sync_uid 以外的全部列，比较「原有数据」是否原样保留。
+  /// 快照比较用：排除后续迁移新增的可空列，只比较老库已有的数据是否原样保留。
   fn plain_select(conn: &Connection, table: &str) -> String {
     let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})")).unwrap();
-    let cols: Vec<String> = stmt.query_map([], |r| r.get::<_, String>(1)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap().into_iter().filter(|c| c != "sync_uid").collect();
+    let cols: Vec<String> = stmt.query_map([], |r| r.get::<_, String>(1)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap().into_iter().filter(|c| c != "sync_uid" && !c.starts_with("clip_")).collect();
     format!("SELECT {} FROM {table} ORDER BY rowid", cols.join(", "))
   }
 
@@ -1184,6 +1196,36 @@ mod tests {
     assert_eq!(after_repeat, before_repeat, "版本号已升到 15，重复启动不再改动数据");
     drop(conn);
     std::fs::remove_file(path).unwrap();
+  }
+
+  #[test]
+  fn v15_to_v16_only_adds_nullable_listening_columns() {
+    let conn = memory_db();
+    migrate(&conn).unwrap();
+    // 回到 v15 的物理结构；生产迁移本身只使用 ADD COLUMN，不重建表。
+    conn.execute_batch(
+      "ALTER TABLE vocab_example DROP COLUMN clip_end;
+       ALTER TABLE vocab_example DROP COLUMN clip_start;
+       ALTER TABLE vocab_example DROP COLUMN clip_video_name;
+       ALTER TABLE vocab_example DROP COLUMN clip_video_id;
+       PRAGMA user_version = 15;
+       INSERT INTO vocab_example (word_key, word, sentence, source, created_at)
+       VALUES ('word', 'word', 'Old example.', '自己写', 'old-time');",
+    ).unwrap();
+    let sql_before: String = conn.query_row("SELECT sql FROM sqlite_master WHERE name = 'vocab_example'", [], |row| row.get(0)).unwrap();
+    migrate(&conn).unwrap();
+    let sql_after: String = conn.query_row("SELECT sql FROM sqlite_master WHERE name = 'vocab_example'", [], |row| row.get(0)).unwrap();
+    assert!(sql_before.contains("source IN ('AI生成', '自己写', 'AI改过')"));
+    assert!(sql_after.contains("source IN ('AI生成', '自己写', 'AI改过')"), "CHECK 必须保持旧版认识的三个值：{sql_after}");
+    for column in ["clip_video_id TEXT", "clip_video_name TEXT", "clip_start REAL", "clip_end REAL"] {
+      assert!(sql_after.contains(column), "缺少 {column}：{sql_after}");
+    }
+    assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0)).unwrap(), 16);
+    let row: (String, Option<String>, Option<String>, Option<f64>, Option<f64>) = conn.query_row(
+      "SELECT sentence, clip_video_id, clip_video_name, clip_start, clip_end FROM vocab_example", [],
+      |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+    ).unwrap();
+    assert_eq!(row, ("Old example.".into(), None, None, None, None));
   }
 
   #[test]

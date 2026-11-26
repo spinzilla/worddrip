@@ -908,7 +908,7 @@ mod tests {
     use crate::vocab::examples::{self, ExampleAddRequest, ExampleItem};
     let path = path();
     import_at(&path, request()).unwrap();
-    let item = |sentence: &str, source: &str| ExampleItem { sentence: sentence.into(), source: source.into(), explanation: Some("说明".into()), sense: Some("义项".into()), original: None };
+    let item = |sentence: &str, source: &str| ExampleItem { sentence: sentence.into(), source: source.into(), explanation: Some("说明".into()), sense: Some("义项".into()), original: None, clip: None };
     let saved = examples::add_at(&path, ExampleAddRequest { word: " SAME ".into(), items: vec![item("The same idea came up twice.", "AI生成"), item("It is the same as before.", "自己写")] }).unwrap();
     let before = examples::list_at(&path).unwrap();
     assert_eq!(before.len(), 2);

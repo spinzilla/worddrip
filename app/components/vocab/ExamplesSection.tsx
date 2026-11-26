@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { IS_MOBILE } from '../../utils/platform';
-import { Loader2, PenLine, Quote, Sparkles, Trash2 } from 'lucide-react';
+import { Loader2, PenLine, Quote, Sparkles, Trash2, Volume2 } from 'lucide-react';
 import HelpHint from './HelpHint';
 import { vocabApi } from '../../utils/vocab/api';
 import {
@@ -25,6 +25,12 @@ import { formatNoteTime } from '../../utils/vocab/notes';
 import { hasQuestionModel } from '../../utils/vocab/recallModel';
 import type { ExampleItem, VocabExample } from '../../utils/vocab/types';
 import VoiceButton from './VoiceButton';
+import { useClip } from '../../hooks/useClip';
+import { clipSpan, type Source } from '../../utils/clips';
+import { getVideoRecord } from '../../utils/videoStorage';
+import { pathExists } from '../../utils/desktop';
+import { formatClipTime } from '../../utils/vocab/listeningExample';
+import { useT } from '../../utils/i18n';
 
 // 043 我的例句：看、删、AI 给例句（勾选后存）、自己写一句让 AI 改（存原句 / 存改后 / 都不存）。
 // 句子都按纯文本节点放在 <p> 里（React 自动转义），外层 Lookable 能点里面的英文词查词；按钮、输入框、下拉框不触发查词。
@@ -72,6 +78,25 @@ const btnSmall = 'press inline-flex items-center gap-1 rounded-lg border border-
 const btnPlain = 'press inline-flex items-center gap-1 rounded-lg border border-line bg-page px-3 py-1.5 text-sm text-ink hover:border-ink/30 disabled:cursor-not-allowed disabled:opacity-45';
 
 function ExampleItemView({ example, handlers, scenes }: { example: VocabExample; handlers: ExampleHandlers; scenes?: SceneControl }) {
+  const t = useT();
+  const player = useClip();
+  const [clipSource, setClipSource] = useState<Source | null | undefined>(example.clip ? undefined : null);
+  useEffect(() => {
+    let alive = true;
+    if (!example.clip) { setClipSource(null); return; }
+    setClipSource(undefined);
+    getVideoRecord(example.clip.videoId).then(async record => {
+      const path = record?.videoPath;
+      const exists = path ? await pathExists(path).catch(() => false) : false;
+      if (alive) setClipSource(path && exists ? { path, offset: 0 } : null);
+    }, () => { if (alive) setClipSource(null); });
+    return () => { alive = false; };
+  }, [example.clip?.videoId]);
+  const playListening = () => {
+    if (!example.clip || !clipSource) return;
+    const [from, to] = clipSpan(example.clip);
+    player.play(clipSource, from, to);
+  };
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -89,6 +114,8 @@ function ExampleItemView({ example, handlers, scenes }: { example: VocabExample;
     }
   };
   return (
+    <>
+    {example.clip && player.video('hidden')}
     <li className="vocab-note vocab-note-example" data-testid="example-item" data-example-id={example.id} data-source={example.source}>
       <div className="flex min-w-0 items-start gap-1">
         <p className="vocab-wrap min-w-0 flex-1 font-serif text-base leading-relaxed text-ink" data-testid="example-sentence">{example.sentence}</p>
@@ -96,7 +123,16 @@ function ExampleItemView({ example, handlers, scenes }: { example: VocabExample;
       </div>
       {scenes && <div className="mt-1" data-testid="example-scene"><SceneTag sentence={example.sentence} control={scenes} /></div>}
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className={`vocab-chip ${SOURCE_CLASS[example.source] ?? SOURCE_CLASS.自己写}`} data-testid="example-source">{example.source}</span>
+        <span className={`vocab-chip ${SOURCE_CLASS[example.source] ?? SOURCE_CLASS.自己写}`} data-testid="example-source">{example.clip ? t('listeningExample.label') : example.source}</span>
+        {example.clip && (
+          <button type="button" disabled={!clipSource} onClick={playListening}
+            title={!clipSource ? t('listeningExample.videoMissing') : t('listeningExample.play')}
+            aria-label={!clipSource ? t('listeningExample.videoMissing') : t('listeningExample.play')}
+            className="press inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-line bg-page text-ink hover:border-ink/30 disabled:cursor-not-allowed disabled:opacity-40"
+            data-testid="listening-example-play" data-video-id={example.clip.videoId}>
+            <Volume2 size={13} />
+          </button>
+        )}
         <span className="text-xs text-mute">{formatNoteTime(example.createdAt)}</span>
         {!confirm && (
           <button type="button" onClick={() => { setConfirm(true); setError(''); }} className="press ml-auto inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs text-mute hover:bg-shade hover:text-danger" data-testid="example-delete">
@@ -104,6 +140,7 @@ function ExampleItemView({ example, handlers, scenes }: { example: VocabExample;
           </button>
         )}
       </div>
+      {example.clip && <p className="vocab-wrap mt-1 text-xs text-mute" data-testid="listening-example-meta">{example.clip.videoName} · {formatClipTime(example.clip.start)}</p>}
       {(example.original || example.explanation || example.sense) && (
         <dl className="mt-1.5 space-y-0.5 text-xs text-mute">
           {example.original && <div className="vocab-wrap"><dt className="inline">原句：</dt><dd className="inline" data-testid="example-original">{example.original}</dd></div>}
@@ -122,6 +159,7 @@ function ExampleItemView({ example, handlers, scenes }: { example: VocabExample;
       )}
       {error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
     </li>
+    </>
   );
 }
 

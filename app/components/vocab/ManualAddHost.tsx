@@ -11,6 +11,9 @@ import type { BrowseData, BrowseReviewWord, ReviewMetadataResult, VocabNote } fr
 import { useLookup } from '../../hooks/useLookup';
 import EntryDetail, { type Selection } from './EntryDetail';
 import { IS_MOBILE } from '../../utils/platform';
+import { listeningExampleItem, type ListeningClip } from '../../utils/vocab/listeningExample';
+import { notifyExamplesChanged } from '../../utils/vocab/examples';
+import { useT } from '../../utils/i18n';
 import './vocab.css';
 
 /**
@@ -57,12 +60,14 @@ function Overlay({ label, onClose, children, testId }: { label: string; onClose:
 
 type LookupNote = { tone: 'ok' | 'error'; text: string } | null;
 
-function AddForm({ initial, onClose, onSaved, onOpenExisting }: {
+function AddForm({ initial, listeningClip, onClose, onSaved, onOpenExisting }: {
   initial: Partial<ManualForm>;
+  listeningClip?: ListeningClip | null;
   onClose: () => void;
-  onSaved: (word: string, issue: string) => void;
+  onSaved: (word: string, issue: string, warning?: string) => void;
   onOpenExisting: (word: string) => void;
 }) {
+  const t = useT();
   const [form, setForm] = useState<ManualForm>(() => emptyForm(initial));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -119,9 +124,21 @@ function AddForm({ initial, onClose, onSaved, onOpenExisting }: {
         const existing = findExisting(data.reviewWords, form.word);
         if (existing.length > 0) { setDup(existing); setBusy(false); return; }
       }
-      const result = await vocabApi.manualAdd(toRequest(form, allowDuplicate));
+      const listening = listeningExampleItem(form.example, listeningClip);
+      const request = toRequest(form, allowDuplicate);
+      if (listening) request.example = '';
+      const result = await vocabApi.manualAdd(request);
       notifyVocabChanged();
-      onSaved(result.word, result.issue);
+      let warning = '';
+      if (listening) {
+        try {
+          await vocabApi.addExamples({ word: result.word, items: [listening] });
+          notifyExamplesChanged();
+        } catch {
+          warning = t('listeningExample.wordSavedClipFailed');
+        }
+      }
+      onSaved(result.word, result.issue, warning);
     } catch (reason) {
       setError(`保存失败，没有写入：${errorText(reason)}`);
       setBusy(false);
@@ -161,6 +178,7 @@ function AddForm({ initial, onClose, onSaved, onOpenExisting }: {
         </label>
         <label className={`${labelClass} sm:col-span-2`}>例句
           <textarea value={form.example} onChange={set('example')} maxLength={1000} rows={2} className={`${inputClass} resize-y`} data-testid="manual-example" />
+          {listeningExampleItem(form.example, listeningClip) && <span className="mt-1 block text-xs text-mute" data-testid="manual-listening-hint">{t('listeningExample.formHint')}</span>}
         </label>
         <label className={labelClass}>来源
           <input value={form.source} onChange={set('source')} maxLength={100} className={inputClass} data-testid="manual-source" />
@@ -244,7 +262,7 @@ type Open = { key: number; request: VocabAddRequest } | null;
 
 export default function ManualAddHost() {
   const [open, setOpen] = useState<Open>(null);
-  const [toast, setToast] = useState<{ key: number; word: string; issue: string } | null>(null);
+  const [toast, setToast] = useState<{ key: number; word: string; issue: string; warning?: string } | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const counter = useRef(0);
 
@@ -274,8 +292,8 @@ export default function ManualAddHost() {
     <>
       {open?.request.kind === 'add' && (
         <Overlay label="添加词条" onClose={close} testId="manual-add">
-          <AddForm key={open.key} initial={open.request.prefill} onClose={close} onOpenExisting={showEntry}
-            onSaved={(word, issue) => { if (open.request.kind === 'add') open.request.onSaved?.(word, issue); close(); counter.current += 1; setToast({ key: counter.current, word, issue }); }} />
+          <AddForm key={open.key} initial={open.request.prefill} listeningClip={open.request.listeningClip} onClose={close} onOpenExisting={showEntry}
+            onSaved={(word, issue, warning) => { if (open.request.kind === 'add') open.request.onSaved?.(word, issue, warning); close(); counter.current += 1; setToast({ key: counter.current, word, issue, warning }); }} />
         </Overlay>
       )}
       {open?.request.kind === 'open' && (
@@ -286,7 +304,7 @@ export default function ManualAddHost() {
       {toast && (
         <div key={toast.key} role="status" data-testid="manual-toast" data-no-lookup=""
           className="fixed bottom-5 left-1/2 z-[95] flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-2xl bg-ink py-1.5 pl-4 pr-1.5 text-sm text-white shadow-card fade-in">
-          <span className="vocab-wrap min-w-0">已加入词库：{toast.word}（{toast.issue}{/^\d/.test(toast.issue) ? ' 期' : ''} · 待考察）</span>
+          <span className="vocab-wrap min-w-0">{toast.warning || <>已加入词库：{toast.word}（{toast.issue}{/^\d/.test(toast.issue) ? ' 期' : ''} · 待考察）</>}</span>
           <button type="button" onClick={() => { const word = toast.word; setToast(null); showEntry(word); }}
             className="press h-7 shrink-0 rounded-full bg-white/15 px-3 font-medium" data-testid="manual-toast-open">查看</button>
         </div>

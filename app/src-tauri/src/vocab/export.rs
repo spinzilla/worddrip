@@ -389,7 +389,7 @@ mod tests {
   fn add_example(db: &Path, word: &str, sentence: &str, source: &str) {
     crate::vocab::examples::add_at(db, crate::vocab::examples::ExampleAddRequest {
       word: word.into(),
-      items: vec![crate::vocab::examples::ExampleItem { sentence: sentence.into(), source: source.into(), explanation: Some("说明".into()), sense: None, original: None }],
+      items: vec![crate::vocab::examples::ExampleItem { sentence: sentence.into(), source: source.into(), explanation: Some("说明".into()), sense: None, original: None, clip: None }],
     }).unwrap();
   }
 

@@ -466,7 +466,7 @@ const WatchPage: React.FC<{ record: VideoRecord; onExit: () => void }> = ({ reco
       )}
       {def.word !== null && (
         <DefinitionPanel key={def.word} def={def} onClose={closeLookup} onWordToAnki={ankiReady ? wordToAnki : undefined} onExplain={explain} onKeepWord={keepWord}
-          vocab={{ source: '看剧' }}
+          vocab={{ source: '看剧', clip: lookLine.current ? { videoId: record.id, videoName: record.videoFileName, text: lookLine.current.text, start: lookLine.current.startTime, end: lookLine.current.endTime } : null }}
           say={lookLine.current ? { videoId: record.id, text: lookLine.current.text, start: lookLine.current.startTime, end: lookLine.current.endTime, busy: recording } : null} />
       )}
       {drill && <ReviewSession cards={drill} onClose={() => setDrill(null)} />}

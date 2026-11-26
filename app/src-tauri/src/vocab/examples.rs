@@ -23,7 +23,7 @@ pub const MAX_EXTRA_CHARS: usize = 1000;
 /// 一次最多存几句（AI 一次给 2–3 句，留点余量）。
 pub const MAX_BATCH: usize = 10;
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct VocabExample {
   pub id: i64,
@@ -35,6 +35,34 @@ pub struct VocabExample {
   pub sense: Option<String>,
   pub original: Option<String>,
   pub created_at: String,
+  pub clip: Option<ExampleClip>,
+}
+
+/// 原视频定位。反序列化时各字段先允许缺省；四项齐全、数值有效才会存成听力原句。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExampleClip {
+  #[serde(default)]
+  pub video_id: Option<String>,
+  #[serde(default)]
+  pub video_name: Option<String>,
+  #[serde(default)]
+  pub start: Option<f64>,
+  #[serde(default)]
+  pub end: Option<f64>,
+}
+
+impl ExampleClip {
+  fn complete(&self) -> Option<Self> {
+    let video_id = self.video_id.as_ref()?.trim();
+    let video_name = self.video_name.as_ref()?.trim();
+    let start = self.start?;
+    let end = self.end?;
+    if video_id.is_empty() || video_name.is_empty() || !start.is_finite() || !end.is_finite() || start < 0.0 || end < start {
+      return None;
+    }
+    Some(Self { video_id: Some(video_id.into()), video_name: Some(video_name.into()), start: Some(start), end: Some(end) })
+  }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -48,6 +76,8 @@ pub struct ExampleItem {
   pub sense: Option<String>,
   #[serde(default)]
   pub original: Option<String>,
+  #[serde(default)]
+  pub clip: Option<ExampleClip>,
 }
 
 /// 给一个词存一句或几句（AI 给的例句用户勾了几句就几句），整批一个事务：有一句不合格就一句都不存。
@@ -99,7 +129,7 @@ fn now() -> String {
   chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-const SELECT: &str = "SELECT id, word_key, word, sentence, source, explanation, sense, original, created_at FROM vocab_example";
+const SELECT: &str = "SELECT id, word_key, word, sentence, source, explanation, sense, original, created_at, clip_video_id, clip_video_name, clip_start, clip_end FROM vocab_example";
 
 fn row_to_example(row: &rusqlite::Row<'_>) -> rusqlite::Result<VocabExample> {
   Ok(VocabExample {
@@ -112,6 +142,12 @@ fn row_to_example(row: &rusqlite::Row<'_>) -> rusqlite::Result<VocabExample> {
     sense: row.get(6)?,
     original: row.get(7)?,
     created_at: row.get(8)?,
+    clip: ExampleClip {
+      video_id: row.get(9)?,
+      video_name: row.get(10)?,
+      start: row.get(11)?,
+      end: row.get(12)?,
+    }.complete(),
   })
 }
 
@@ -162,43 +198,74 @@ pub fn add_with_time(conn: &Connection, request: ExampleAddRequest, now: &str) -
     return Err(format!("一次最多存 {MAX_BATCH} 句"));
   }
   let word = request.word.split_whitespace().collect::<Vec<_>>().join(" ").replace("**", "");
-  // 先把整批都检查一遍，再写。
-  let existing: Vec<String> = {
+  // 先把整批都检查一遍，再写。听力原句重复时返回老行，其他来源保持原来的报错行为。
+  let existing: Vec<VocabExample> = {
     let mut stmt = conn
-      .prepare("SELECT sentence FROM vocab_example WHERE word_key = ?1")
+      .prepare(&format!("{SELECT} WHERE word_key = ?1"))
       .map_err(|error| format!("读取例句失败：{error}"))?;
-    let rows = stmt.query_map(params![key], |row| row.get(0)).map_err(|error| format!("读取例句失败：{error}"))?;
+    let rows = stmt.query_map(params![key], row_to_example).map_err(|error| format!("读取例句失败：{error}"))?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|error| format!("读取例句失败：{error}"))?
   };
-  let mut rows: Vec<(String, String, Option<String>, Option<String>, Option<String>)> = Vec::with_capacity(request.items.len());
+  type Row = (String, String, Option<String>, Option<String>, Option<String>, Option<ExampleClip>);
+  enum Prepared { Existing(i64), ExistingNew(usize), New(usize) }
+  let mut rows: Vec<Row> = Vec::with_capacity(request.items.len());
+  let mut prepared = Vec::with_capacity(request.items.len());
   for item in &request.items {
-    if !EXAMPLE_SOURCES.contains(&item.source.as_str()) {
+    let clip = item.clip.as_ref().and_then(ExampleClip::complete);
+    let source = if clip.is_some() { "自己写" } else { item.source.as_str() };
+    if !EXAMPLE_SOURCES.contains(&source) {
       return Err(format!("未知的例句来源：{}；只能是 {}", item.source, EXAMPLE_SOURCES.join("、")));
     }
     let sentence = clean_sentence(&item.sentence)?;
-    if existing.iter().chain(rows.iter().map(|(s, ..)| s)).any(|old| same_sentence(old, &sentence)) {
+    if clip.is_some() {
+      if let Some(old) = existing.iter().find(|old| same_sentence(&old.sentence, &sentence)) {
+        prepared.push(Prepared::Existing(old.id));
+        continue;
+      }
+      if let Some(index) = rows.iter().position(|(old, ..)| same_sentence(old, &sentence)) {
+        prepared.push(Prepared::ExistingNew(index));
+        continue;
+      }
+    } else if existing.iter().map(|old| &old.sentence).chain(rows.iter().map(|(s, ..)| s)).any(|old| same_sentence(old, &sentence)) {
       return Err(format!("这句已经存过了：{sentence}"));
     }
     let explanation = clean_extra(&item.explanation, "说明")?;
     let sense = clean_extra(&item.sense, "义项")?;
     // 原句只对「AI改过」有意义；其他来源一律不存，免得导出时误标。
-    let original = if item.source == "AI改过" { clean_extra(&item.original, "原句")? } else { None };
-    rows.push((sentence, item.source.clone(), explanation, sense, original));
+    let original = if source == "AI改过" { clean_extra(&item.original, "原句")? } else { None };
+    let index = rows.len();
+    rows.push((sentence, source.to_string(), explanation, sense, original, clip));
+    prepared.push(Prepared::New(index));
   }
   let tx = conn.unchecked_transaction().map_err(|error| format!("保存例句失败：{error}"))?;
-  let mut ids = Vec::with_capacity(rows.len());
-  for (sentence, source, explanation, sense, original) in &rows {
+  let mut new_ids = Vec::with_capacity(rows.len());
+  for (sentence, source, explanation, sense, original, clip) in &rows {
     tx.execute(
-      "INSERT INTO vocab_example (word_key, word, sentence, source, explanation, sense, original, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-      params![key, word, sentence, source, explanation, sense, original, now],
+      "INSERT INTO vocab_example (
+         word_key, word, sentence, source, explanation, sense, original, created_at,
+         clip_video_id, clip_video_name, clip_start, clip_end
+       ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+      params![
+        key, word, sentence, source, explanation, sense, original, now,
+        clip.as_ref().and_then(|c| c.video_id.as_deref()),
+        clip.as_ref().and_then(|c| c.video_name.as_deref()),
+        clip.as_ref().and_then(|c| c.start),
+        clip.as_ref().and_then(|c| c.end),
+      ],
     )
     .map_err(|error| format!("保存例句失败：{error}"))?;
-    ids.push(tx.last_insert_rowid());
+    new_ids.push(tx.last_insert_rowid());
   }
   tx.commit().map_err(|error| format!("保存例句失败：{error}"))?;
-  ids
+  prepared
     .into_iter()
-    .map(|id| conn.query_row(&format!("{SELECT} WHERE id = ?1"), params![id], row_to_example).map_err(|error| format!("读取例句失败：{error}")))
+    .map(|prepared| {
+      let id = match prepared {
+        Prepared::Existing(id) => id,
+        Prepared::ExistingNew(index) | Prepared::New(index) => new_ids[index],
+      };
+      conn.query_row(&format!("{SELECT} WHERE id = ?1"), params![id], row_to_example).map_err(|error| format!("读取例句失败：{error}"))
+    })
     .collect()
 }
 
@@ -239,7 +306,11 @@ pub fn render_markdown(examples: &[VocabExample]) -> Option<String> {
     lines.push(format!("## {title}"));
     lines.push(String::new());
     for example in list.iter() {
-      lines.push(format!("- {}", example.sentence));
+      let listening = example.clip.as_ref().map(|clip| {
+        let seconds = clip.start.unwrap_or(0.0).round().max(0.0) as u64;
+        format!("（听力原句：{} {:02}:{:02}）", clip.video_name.as_deref().unwrap_or(""), seconds / 60, seconds % 60)
+      }).unwrap_or_default();
+      lines.push(format!("- {}{}", example.sentence, listening));
       lines.push(format!("  - 来源：{} · {}", example.source, display_time(&example.created_at)));
       if let Some(sense) = &example.sense {
         lines.push(format!("  - 义项：{}", sense.replace('\n', " ")));
@@ -268,11 +339,55 @@ mod tests {
   }
 
   fn item(sentence: &str, source: &str) -> ExampleItem {
-    ExampleItem { sentence: sentence.into(), source: source.into(), explanation: None, sense: None, original: None }
+    ExampleItem { sentence: sentence.into(), source: source.into(), explanation: None, sense: None, original: None, clip: None }
   }
 
   fn add(conn: &Connection, word: &str, items: Vec<ExampleItem>, time: &str) -> Vec<VocabExample> {
     add_with_time(conn, ExampleAddRequest { word: word.into(), items }, time).unwrap()
+  }
+
+  fn listening(sentence: &str) -> ExampleItem {
+    ExampleItem {
+      sentence: sentence.into(), source: "AI生成".into(), explanation: None, sense: None, original: None,
+      clip: Some(ExampleClip {
+        video_id: Some(" video-1 ".into()), video_name: Some(" Friends S01E02 ".into()),
+        start: Some(195.0), end: Some(198.5),
+      }),
+    }
+  }
+
+  #[test]
+  fn listening_clip_add_list_deduplicate_and_delete() {
+    let conn = db();
+    let saved = add(&conn, "resilient", vec![listening("We stayed resilient.")], "2026-11-26T01:00:00.000Z");
+    assert_eq!(saved[0].source, "自己写", "听力原句仍使用旧版认识的 CHECK 值");
+    let clip = saved[0].clip.as_ref().unwrap();
+    assert_eq!((clip.video_id.as_deref(), clip.video_name.as_deref(), clip.start, clip.end), (Some("video-1"), Some("Friends S01E02"), Some(195.0), Some(198.5)));
+    assert_eq!(list_from_conn(&conn).unwrap(), saved);
+
+    let duplicate = add(&conn, " Resilient ", vec![listening("  we   stayed RESILIENT. ")], "2026-11-26T02:00:00.000Z");
+    assert_eq!(duplicate[0].id, saved[0].id, "同词同句按 note_key 归一化比较，返回已有行");
+    assert_eq!(conn.query_row("SELECT COUNT(*) FROM vocab_example", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+    delete_in(&conn, ExampleDeleteRequest { id: saved[0].id }).unwrap();
+    assert!(list_from_conn(&conn).unwrap().is_empty());
+  }
+
+  #[test]
+  fn incomplete_listening_clip_is_plain_example() {
+    let conn = db();
+    let mut value = listening("A plain sentence.");
+    value.clip.as_mut().unwrap().end = None;
+    let saved = add(&conn, "word", vec![value], "t");
+    assert_eq!(saved[0].clip, None);
+    assert_eq!(saved[0].source, "AI生成", "缺一项就按原来的普通例句处理");
+  }
+
+  #[test]
+  fn markdown_includes_listening_clip() {
+    let conn = db();
+    add(&conn, "resilient", vec![listening("We stayed resilient.")], "2026-11-26T01:00:00.000Z");
+    let text = render_markdown(&list_from_conn(&conn).unwrap()).unwrap();
+    assert!(text.contains("- We stayed resilient.（听力原句：Friends S01E02 03:15）"), "{text}");
   }
 
   #[test]
@@ -291,8 +406,8 @@ mod tests {
   fn batch_add_list_and_delete() {
     let conn = db();
     let saved = add(&conn, "Resilient", vec![
-      ExampleItem { sentence: " The local economy proved\n resilient after the flood. ".into(), source: "AI生成".into(), explanation: Some("搭配：prove resilient".into()), sense: Some("adj. able to recover quickly".into()), original: Some("不该存".into()) },
-      ExampleItem { sentence: "Resilient students recover quickly from a bad exam.".into(), source: "AI生成".into(), explanation: Some("  ".into()), sense: None, original: None },
+      ExampleItem { sentence: " The local economy proved\n resilient after the flood. ".into(), source: "AI生成".into(), explanation: Some("搭配：prove resilient".into()), sense: Some("adj. able to recover quickly".into()), original: Some("不该存".into()), clip: None },
+      ExampleItem { sentence: "Resilient students recover quickly from a bad exam.".into(), source: "AI生成".into(), explanation: Some("  ".into()), sense: None, original: None, clip: None },
     ], "2026-11-10T01:00:00.000Z");
     assert_eq!(saved.len(), 2);
     assert_eq!(saved[0].sentence, "The local economy proved resilient after the flood.");
@@ -302,7 +417,7 @@ mod tests {
     assert_eq!(saved[1].explanation, None, "空说明存 NULL");
     let fixed = add(&conn, "resilient", vec![ExampleItem {
       sentence: "Our team remained resilient despite the setback.".into(), source: "AI改过".into(),
-      explanation: Some("resilient 是形容词，前面要有系动词。".into()), sense: None, original: Some("Our team resilient despite the setback.".into()),
+      explanation: Some("resilient 是形容词，前面要有系动词。".into()), sense: None, original: Some("Our team resilient despite the setback.".into()), clip: None,
     }], "2026-11-10T02:00:00.000Z");
     assert_eq!(fixed[0].original.as_deref(), Some("Our team resilient despite the setback."));
     let other = add(&conn, "allocate", vec![item("The council will allocate more funds to libraries.", "自己写")], "2026-11-10T03:00:00.000Z");
@@ -379,11 +494,11 @@ mod tests {
     let conn = db();
     add(&conn, "Resilient", vec![ExampleItem {
       sentence: "Cities must become more resilient to floods.".into(), source: "AI生成".into(),
-      explanation: Some("搭配：resilient to sth".into()), sense: Some("adj. able to recover quickly".into()), original: None,
+      explanation: Some("搭配：resilient to sth".into()), sense: Some("adj. able to recover quickly".into()), original: None, clip: None,
     }], "2026-11-09T01:00:00.000Z");
     add(&conn, "resilient", vec![ExampleItem {
       sentence: "Our team remained resilient despite the setback.".into(), source: "AI改过".into(),
-      explanation: Some("前面要有系动词。".into()), sense: None, original: Some("Our team resilient despite the setback.".into()),
+      explanation: Some("前面要有系动词。".into()), sense: None, original: Some("Our team resilient despite the setback.".into()), clip: None,
     }], "2026-11-10T01:00:00.000Z");
     add(&conn, "Allocate", vec![item("We allocate an hour to reading every day.", "自己写")], "2026-11-08T01:00:00.000Z");
     let text = render_markdown(&list_from_conn(&conn).unwrap()).unwrap();

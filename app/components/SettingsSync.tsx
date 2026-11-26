@@ -6,13 +6,15 @@ import {
   NO_BUILT_IN_SYNC_MESSAGE, refreshInfo, runSync, setAutoSync, setSyncBaseUrl, subscribeSync, syncAvailable,
 } from '../utils/sync';
 import { clearSyncJoinRequest, peekSyncJoinRequest } from './SyncStatus';
-
-const timeText = (ms: number | null) => (ms ? new Date(ms).toLocaleString('zh-CN', { hour12: false }) : '还没有同步过');
+import { getLang, useT } from '../utils/i18n';
+import { formatSyncTime } from '../utils/syncNudge';
 const sizeText = (bytes: number) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 const maskCode = (code: string) => code.replace(/[A-Z2-7]/g, '•');
 
 /** 设置里的「同步」：开启 / 加入 / 立即同步 / 退出 / 删除服务器数据。 */
 export default function SettingsSync() {
+  const t = useT();
+  const [now, setNow] = useState(Date.now);
   const state = useSyncExternalStore(subscribeSync, getSyncState);
   const config = getSyncConfig();
   const code = currentSyncCode();
@@ -28,6 +30,10 @@ export default function SettingsSync() {
 
   useEffect(() => { if (on) void refreshInfo(); }, [on]);
   useEffect(() => { clearSyncJoinRequest(); }, []);
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const doEnable = async () => {
     setBusy('enable'); setError('');
@@ -122,7 +128,7 @@ export default function SettingsSync() {
             <dl className="grid gap-2 text-sm sm:grid-cols-2" data-testid="sync-status">
               <div className="rounded-xl bg-shade p-3">
                 <dt className="text-xs text-mute">上次同步</dt>
-                <dd className="mt-1 text-ink" data-testid="sync-last-at">{timeText(state.lastAt)}</dd>
+                <dd className="mt-1 text-ink" data-testid="sync-last-at">{formatSyncTime(state.lastAt, now, t, getLang() === 'zh' ? 'zh-CN' : 'en-US')}</dd>
               </div>
               <div className="rounded-xl bg-shade p-3">
                 <dt className="text-xs text-mute">结果</dt>

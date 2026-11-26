@@ -443,3 +443,43 @@ fn daily_plan_syncs_between_two_libraries_both_ways() {
   assert_eq!((got.packs, got.per_day, got.card_on), (vec!["gre".to_string()], 20, false));
   assert_eq!(count(&a, "SELECT COUNT(*) FROM daily_plan"), 1);
 }
+
+
+#[test]
+fn listening_example_pushes_clip_and_old_schema_drops_unknown_columns() {
+  use super::examples::{add_with_time, ExampleAddRequest, ExampleClip, ExampleItem};
+  let source = db();
+  add_with_time(&source, ExampleAddRequest {
+    word: "resilient".into(),
+    items: vec![ExampleItem {
+      sentence: "We stayed resilient.".into(), source: "自己写".into(), explanation: None, sense: None, original: None,
+      clip: Some(ExampleClip {
+        video_id: Some("video-1".into()), video_name: Some("Friends S01E02".into()), start: Some(195.0), end: Some(198.5),
+      }),
+    }],
+  }, "2026-11-26T01:00:00.000Z").unwrap();
+  let pushed: Vec<_> = collect(&source, 100).unwrap().into_iter().filter(|c| c.table == "vocab_example").collect();
+  assert_eq!(pushed.len(), 1);
+  let data = pushed[0].data.as_ref().unwrap();
+  assert_eq!(data["clip_video_id"], "video-1");
+  assert_eq!(data["clip_video_name"], "Friends S01E02");
+  assert_eq!(data["clip_start"], 195.0);
+  assert_eq!(data["clip_end"], 198.5);
+
+  let old = db();
+  old.execute_batch(
+    "ALTER TABLE vocab_example DROP COLUMN clip_end;
+     ALTER TABLE vocab_example DROP COLUMN clip_start;
+     ALTER TABLE vocab_example DROP COLUMN clip_video_name;
+     ALTER TABLE vocab_example DROP COLUMN clip_video_id;",
+  ).unwrap();
+  let incoming = RemoteChange {
+    table: pushed[0].table.clone(), id: pushed[0].id.clone(), updated_at: pushed[0].updated_at,
+    deleted: false, device_id: "new-device".into(), data: Some(data.clone()),
+  };
+  assert_eq!(apply(&old, &[incoming], "old-device", None).unwrap().applied, 1);
+  let row: (String, String) = old.query_row("SELECT sentence, source FROM vocab_example", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+  assert_eq!(row, ("We stayed resilient.".into(), "自己写".into()));
+  let clip_cols: i64 = old.query_row("SELECT COUNT(*) FROM pragma_table_info('vocab_example') WHERE name LIKE 'clip_%'", [], |row| row.get(0)).unwrap();
+  assert_eq!(clip_cols, 0, "旧库不应新增原声列");
+}

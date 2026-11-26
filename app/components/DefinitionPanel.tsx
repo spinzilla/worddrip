@@ -14,6 +14,9 @@ import { getWordVoice } from '../utils/storage';
 import { wordVoiceUrl } from '../utils/wordVoice';
 import { canAddWord, openManualAdd, openVocabEntry, prefillFromLookup } from '../utils/vocab/manualAdd';
 import { useInVocabMatch } from '../hooks/useInVocab';
+import { vocabApi } from '../utils/vocab/api';
+import { listeningExampleItem, type ListeningClip } from '../utils/vocab/listeningExample';
+import { normalizeText } from '../utils/vocab/library';
 
 // Single word-definition surface for both learning modes: a small card beside the
 // clicked word (below it, or above when there's more room there), closed by Esc, the X or a click outside. A dictionary entry is
@@ -28,7 +31,7 @@ export type SayLine = { videoId: string; text: string; start: number; end: numbe
 
 // 042：查词卡底部的「加入词库」。source = 这张卡所在的页面（精听、教练……），写进词条的「来源」；
 // sentence = 点词时所在的句子，预填成例句（不给就用查词时记下的语境）。复习/首考作答中不传，按钮就不出现。
-export type VocabAdd = { source: string; sentence?: string };
+export type VocabAdd = { source: string; sentence?: string; clip?: ListeningClip | null };
 
 export type WordToAnki = (word: string, definition: string, example?: string) => void | Promise<void>;
 
@@ -151,6 +154,7 @@ const DefinitionPanel: React.FC<{
   const t = useT();
   const [add, setAdd] = useState<AddState>({ sent: new Set(), busy: null, failed: null });
   const [kept, setKept] = useState<Set<string>>(new Set());
+  const [clipSave, setClipSave] = useState<'idle' | 'saving' | 'saved' | 'duplicate' | 'error'>('idle');
 
   // Its own little player: the page's video keeps its place and its pause. Gone with the popup.
   const clip = useClip();
@@ -231,19 +235,45 @@ const DefinitionPanel: React.FC<{
   const vocabOn = !!vocab && canAddWord(def.word) && !def.loading;
   const vocabMatch = useInVocabMatch([def.word, headword], vocabOn);
   const inVocab = vocabMatch ? vocabMatch.found : null;
+  const saveListeningClip = async () => {
+    const item = listeningExampleItem(vocab?.clip?.text ?? '', vocab?.clip);
+    const word = vocabMatch?.word ?? def.word;
+    if (!item || !word || clipSave === 'saving' || clipSave === 'saved' || clipSave === 'duplicate') return;
+    setClipSave('saving');
+    try {
+      // 后端仍会原子去重；先读 ID 是为了区分「新存」和「这句已存过」的提示。
+      const before = await vocabApi.listExamples();
+      const saved = await vocabApi.addExamples({ word, items: [item] });
+      const oldIds = new Set(before.filter(row => row.wordKey === normalizeText(word)).map(row => row.id));
+      setClipSave(saved.length > 0 && oldIds.has(saved[0].id) ? 'duplicate' : 'saved');
+    } catch {
+      setClipSave('error');
+    }
+  };
+  const clipButton = inVocab && listeningExampleItem(vocab?.clip?.text ?? '', vocab?.clip) && (
+    <Btn size="sm" tone="white" data-testid="lookup-save-listening"
+      disabled={clipSave === 'saving' || clipSave === 'saved' || clipSave === 'duplicate'}
+      title={clipSave === 'error' ? t('listeningExample.saveFailed') : undefined}
+      onClick={() => void saveListeningClip()}>
+      <Volume2 size={14} />{t(clipSave === 'saving' ? 'listeningExample.saving' : clipSave === 'saved' ? 'listeningExample.saved' : clipSave === 'duplicate' ? 'listeningExample.duplicate' : clipSave === 'error' ? 'listeningExample.retry' : 'listeningExample.save')}
+    </Btn>
+  );
   const vocabBar = vocabOn && (
     <div className="shrink-0 flex items-center justify-end gap-2 border-t border-line px-4 py-2" data-testid="lookup-vocab">
       {inVocab ? (
+        <>
+        {clipButton}
         <Btn size="sm" tone="white" data-testid="lookup-in-vocab" title="已在词库，点开看已有词条"
           onClick={() => { const word = vocabMatch?.word ?? def.word!; onClose(); openVocabEntry(word); }}>
           <BookOpenCheck size={14} />已在词库
         </Btn>
+        </>
       ) : (
         <Btn size="sm" tone="white" data-testid="lookup-add-vocab" disabled={inVocab === null} title="把这个词加入复习库（待考察）"
           onClick={() => {
-            const prefill = { ...prefillFromLookup(def, vocab!.sentence ?? def.context ?? ''), source: vocab!.source };
+            const prefill = { ...prefillFromLookup(def, vocab!.sentence ?? vocab!.clip?.text ?? def.context ?? ''), source: vocab!.source };
             onClose();
-            openManualAdd(prefill);
+            openManualAdd(prefill, undefined, vocab!.clip);
           }}>
           <BookPlus size={14} />加入词库
         </Btn>

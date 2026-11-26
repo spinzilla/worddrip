@@ -403,9 +403,11 @@ export interface VocabExample {
   /** 改句前的原句，只有「AI改过」才有。 */
   original: string | null;
   createdAt: string;
+  /** 四项齐全才有原声；旧数据为 null。 */
+  clip?: { videoId: string; videoName: string; start: number; end: number } | null;
 }
 
-export interface ExampleItem { sentence: string; source: ExampleSource; explanation?: string | null; sense?: string | null; original?: string | null }
+export interface ExampleItem { sentence: string; source: ExampleSource; explanation?: string | null; sense?: string | null; original?: string | null; clip?: { videoId: string; videoName: string; start: number; end: number } | null }
 export interface ExampleAddRequest { word: string; items: ExampleItem[] }
 
 /** 048：一句例句的场景标签（按规范化后的句子文字存）。source：AI = 模型标的；手动 = 用户选的。 */

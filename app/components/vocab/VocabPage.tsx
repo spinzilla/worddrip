@@ -11,13 +11,14 @@ import ScenesPanel from './ScenesPanel';
 import Lookable from '../Lookable';
 import { Plus, PencilLine, X } from 'lucide-react';
 import { IS_MOBILE } from '../../utils/platform';
-import { SyncFailNotice } from '../SyncStatus';
+import { SyncNudge } from '../SyncStatus';
 import { openManualAdd } from '../../utils/vocab/manualAdd';
 import { useT } from '../../utils/i18n';
 import ReviewPage, { useCards } from '../ReviewPage';
 import { deckCounts } from '../../utils/review';
 import QuickNotesPanel from './QuickNotesPanel';
 import useQuickNoteCount from './useQuickNoteCount';
+import useVocabWordCount from './useVocabWordCount';
 import { NoteJobBadge } from './NoteJobUI';
 import { consumeOpenInbox, onOpenInbox } from '../../utils/vocab/noteJob';
 
@@ -67,6 +68,7 @@ export default function VocabPage() {
   const [dataKey, setDataKey] = useState(0);
   const [listeningStart, setListeningStart] = useState(0);
   const cards = useCards();
+  const wordCount = useVocabWordCount();
   const listeningDue = cards ? deckCounts(cards).word.due : 0;
   const quickNoteCount = useQuickNoteCount();
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -140,7 +142,7 @@ export default function VocabPage() {
   );
   return (
     <Lookable className="max-w-5xl mx-auto" addSource="词库">
-      <SyncFailNotice />
+      <SyncNudge wordCount={wordCount} />
       {IS_MOBILE ? (
         <>
           {/* 手机版（用户 2026-11-12：只用来复习和记词）：第一屏就是今日到期，然后是记词入口，再是浏览。 */}

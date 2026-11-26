@@ -79,6 +79,68 @@ try {
 - `dialog.mjs`：`waitDialog(s)`、`chooseFile(s, 文件)`、`cancelDialog(s)`。控制台会打印找到的对话框窗口句柄和所属 PID。
 - `db.mjs`：`openDb(s)`、`countRows(db, 表)`、`queryRows(db, 表, 条件, 参数)`、`listTables(db)`；只读。
 
+## 安卓真机
+
+一句话：在**已经允许清空本应用数据的测试手机**上安装调试版，用同一套 `page` 方法操作 WebView，另外支持原生界面、后台切换和 root 只读查看应用数据。
+
+### 前提与命令
+
+- 手机已开 USB 调试，并通过 VMware「虚拟机 → 可移动设备」直通进本机；`D:\android\sdk\platform-tools\adb.exe devices` 里状态必须是 `device`。
+- 只使用专门的测试机。`--fresh` 遇到调试版/正式版签名冲突时会先卸载本应用，**手机上的本应用数据会被清除**。
+- adb 默认路径是 `D:\android\sdk\platform-tools\adb.exe`，可用 `ES_ADB_PATH` 改写。多手机时必须设 `ES_PHONE_SERIAL=<序列号>`，工具不会随便挑一台。
+- root 只读功能需要手机已有 `su`；没有 root 不影响安装、CDP 和截图，只会返回「不支持」。
+
+```powershell
+cd C:\workspace\english-studio\app
+npm run build:android                         # 生成 D:\tmp\es-android\worddrip-arm64-debug.apk
+node dev/e2e/phone-smoke.mjs --fresh         # 安装并跑完整真机冒烟
+node dev/e2e/phone-smoke.mjs --build --fresh # 等价于先构建再跑
+npm run e2e:phone -- --fresh                 # 上一个写法的 npm 别名
+node dev/e2e/phone-smoke.mjs --apk D:\tmp\es-android\worddrip-arm64-debug.apk
+```
+
+冒烟会检查词库页、保存回前台前后的 WebView 截图和一张原生截图，注册并断言至少两次 `visibilitychange`，最后用 `su` 只读列出应用数据文件。退出码 0 = 通过；产物在 `D:\tmp\es-e2e\phone-<时间>\`，结果摘要在 `phone-result.json`。也可用 `ES_PHONE_E2E_ROOT` 改产物根目录。
+
+### 在自己的脚本里使用
+
+```js
+import path from 'node:path';
+import { findDevice, Phone } from './dev/e2e/phone.mjs';
+
+const phone = new Phone(await findDevice());
+await phone.installApk('D:/tmp/es-android/worddrip-arm64-debug.apk', { fresh: false });
+await phone.forceStop();
+await phone.launch();
+const page = await phone.connectPhone();
+try {
+  await page.dismissOnboarding();
+  await page.waitText('词库');
+  await page.clickText('设置');
+  await page.screenshot(path.join('D:/tmp/es-e2e', 'phone-settings.png'));
+  console.log(await phone.nativeTexts());
+  console.log(await phone.listAppData()); // { supported, files }；无 root 时 supported:false
+  const launchLog = await phone.readAppFile('files/launch-log.txt');
+  if (launchLog.supported) console.log(launchLog.content.toString('utf8'));
+} finally {
+  await page.close(); // 关 CDP，并删除这次建立的 adb forward
+}
+```
+
+`Phone` 还提供：
+
+- `toBackground()`：按 HOME；`toForeground()`：用 `am start` 回到 `.MainActivity`。
+- `nativeShot(file)`：保存手机真实屏幕 PNG，能拍到系统对话框。
+- `nativeTapText(text)`：按界面树文字或 content-desc 精确点击，返回坐标；找不到返回 `false`。
+- `connectPhone({ serial })` 也是可直接 import 的简便函数，返回带 `close()` 的 page。
+
+### 已知坑
+
+- 只给 `adb forward` 使用本应用 `pidof com.englishstudio.app` 对应的 `webview_devtools_remote_<pid>`，不会连到别的应用。正式版没有 `DEBUGGABLE`，不能走 CDP，只能用原生截图和界面树。
+- MIUI 的「USB 安装」确认约十秒不点就失败。安装时脚本会轮询并只点「继续安装」，不会点广告里的「安装」。
+- 界面树里屏幕外元素可能是 `[0,0][0,0]`，按文字点击时必须跳过，否则会误点左上角。
+- Git Bash 手动跑 adb 时可能要 `MSYS_NO_PATHCONV=1`，Windows 路径写成 `D:/…`；Node 动态 import 绝对路径要写 `file:///C:/…`。
+- root 命令只有 `cat`、`find` 等读取，不写应用数据，不改手机系统设置。
+
 ## 原理（出问题时看这里）
 
 - 启动：`node_modules/@tauri-apps/cli/tauri.js dev`（`app` 目录，不复制仓库）。环境变量里去掉了 `CFLAGS`，并从注册表补齐 `RUSTUP_HOME` / `CARGO_HOME` / PATH。`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<端口>` 打开调试口，脚本用 Chrome DevTools Protocol 连。
@@ -89,7 +151,7 @@ try {
 
 ## 已知限制
 
-- 只做 Windows 桌面（Tauri 开发窗口），不做安卓、不做发布版安装包、没接 CI。
+- 桌面工具只做 Windows；安卓工具只支持 USB 连接的真机调试版，不做模拟器、iOS、正式版 CDP 或 CI。
 - 冒烟里「选字幕」一步依赖界面上有「选字幕文件」按钮，界面改名了这一步会被跳过（只打提示，不算失败）；其余步骤界面文字变了要改脚本。
 - 对话框脚本假设系统「打开文件」对话框是标准的 Windows 通用对话框（Tauri 的 dialog 插件在 Windows 上就是）。
 - 开着自己的 `npm run dev`（占 3000）时不能跑，需要先关掉。

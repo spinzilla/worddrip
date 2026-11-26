@@ -1,4 +1,5 @@
 import type { BrowseReviewWord, ManualAddRequest } from './types';
+import type { ListeningClip } from './listeningExample';
 
 /**
  * 042 手动加词：表单默认值、查重、从查词卡结果预填、跨页面打开表单。
@@ -145,15 +146,15 @@ export function mergeLookup(form: ManualForm, fill: Partial<ManualForm>): Manual
 // ---------- 跨页面：打开表单 / 打开已有词条 / 词库变了 ----------
 
 export type VocabAddRequest =
-  | { kind: 'add'; prefill: Partial<ManualForm>; onSaved?: (word: string, issue: string) => void }
+  | { kind: 'add'; prefill: Partial<ManualForm>; onSaved?: (word: string, issue: string, warning?: string) => void; listeningClip?: ListeningClip | null }
   | { kind: 'open'; word: string };
 
 const OPEN = 'vocab-manual-open';
 const CHANGED = 'vocab-library-changed';
 
 /** 打开「添加词条」表单（任何页面都行，表单挂在应用最外层）。 */
-export function openManualAdd(prefill: Partial<ManualForm> = {}, onSaved?: (word: string, issue: string) => void): void {
-  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent<VocabAddRequest>(OPEN, { detail: { kind: 'add', prefill, onSaved } }));
+export function openManualAdd(prefill: Partial<ManualForm> = {}, onSaved?: (word: string, issue: string, warning?: string) => void, listeningClip?: ListeningClip | null): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent<VocabAddRequest>(OPEN, { detail: { kind: 'add', prefill, onSaved, listeningClip } }));
 }
 
 /** 弹出已有词条的详情（不离开当前页面，正在练的视频不会被打断）。 */
