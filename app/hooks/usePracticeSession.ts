@@ -4,6 +4,7 @@ import * as Storage from '../utils/storage';
 import { parseSRT } from '../utils/srtParser';
 import { buildSections } from '../utils/sections';
 import { countLine } from '../utils/today';
+import { logStudy } from '../utils/studyLog';
 
 export interface UsePracticeSessionParams {
   videoId: string | null;
@@ -87,6 +88,7 @@ export function usePracticeSession(params: UsePracticeSessionParams): UsePractic
     onAnkiStatusChange: (status: string) => void
   ) => {
     countLine();
+    logStudy('listen');
     if (currentSubtitleIndex < subtitles.length - 1) {
       setCurrentSubtitleIndex(prev => prev + 1);
       setMode(PracticeMode.LISTENING);

@@ -357,7 +357,11 @@ export const parseEudic = (html: string): DictEntry | null => {
 // Cambridge's bot check sometimes holds a request open rather than refusing it,
 // so it gets a shorter wait before the next dictionary takes over.
 export const get = async (url: string, ua = 'Mozilla/5.0', ms = 15_000): Promise<Response> => {
-  const res = await fetch(url, { headers: { 'User-Agent': ua, Origin: '' }, signal: AbortSignal.timeout(ms) });
+  const testHost = import.meta.env?.DEV && typeof window !== 'undefined'
+    ? (window as typeof window & { __ES_E2E_DICT_HOST__?: string }).__ES_E2E_DICT_HOST__
+    : undefined;
+  const requestUrl = testHost ? url.replace(/^https:\/\/[^/]+/, testHost.replace(/\/$/, '')) : url;
+  const res = await fetch(requestUrl, { headers: { 'User-Agent': ua, Origin: '' }, signal: AbortSignal.timeout(ms) });
   if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status, res });
   return res;
 };

@@ -31,7 +31,8 @@ export type SayLine = { videoId: string; text: string; start: number; end: numbe
 
 // 042：查词卡底部的「加入词库」。source = 这张卡所在的页面（精听、教练……），写进词条的「来源」；
 // sentence = 点词时所在的句子，预填成例句（不给就用查词时记下的语境）。复习/首考作答中不传，按钮就不出现。
-export type VocabAdd = { source: string; sentence?: string; clip?: ListeningClip | null };
+// 104：prefill = 没打码的查词结果（作答中显示用的卡片是打码的，加入词库要存原始释义）；不给就用显示的卡片。
+export type VocabAdd = { source: string; sentence?: string; clip?: ListeningClip | null; prefill?: DefinitionState };
 
 export type WordToAnki = (word: string, definition: string, example?: string) => void | Promise<void>;
 
@@ -48,6 +49,7 @@ export interface DefinitionState {
   pick?: AI.SensePick; // index counts every meaning across the entries, from 1
   failed: boolean;
   error?: string;
+  offline?: boolean; // 查词典时断网（手动加词查词典预填据此不再重查来源链）
 }
 
 export const emptyDefinition: DefinitionState = { word: null, dict: null, data: null, loading: false, failed: false };
@@ -271,7 +273,7 @@ const DefinitionPanel: React.FC<{
       ) : (
         <Btn size="sm" tone="white" data-testid="lookup-add-vocab" disabled={inVocab === null} title="把这个词加入复习库（待考察）"
           onClick={() => {
-            const prefill = { ...prefillFromLookup(def, vocab!.sentence ?? vocab!.clip?.text ?? def.context ?? ''), source: vocab!.source };
+            const prefill = { ...prefillFromLookup(vocab!.prefill ?? def, vocab!.sentence ?? vocab!.clip?.text ?? def.context ?? ''), source: vocab!.source };
             onClose();
             openManualAdd(prefill, undefined, vocab!.clip);
           }}>

@@ -57,6 +57,8 @@ rt { font-family: "PingFang SC", system-ui, sans-serif; font-size: 0.42em; font-
 .flat { background-color: var(--page); border: 1px solid var(--line); border-radius: 10px; }
 
 /* Pressable: a touch lighter on hover. */
+/* 108：窄屏滑卡时藏起右下角悬浮按钮（DailyWordsCard 打开时给 html 加 data-hide-fabs） */
+@media (max-width: 767px) { html[data-hide-fabs] [data-fab] { display: none; } }
 .press { transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease; }
 .press:hover:not(:disabled) { filter: brightness(.96); }
 .press:disabled { opacity: 0.4; cursor: not-allowed; }

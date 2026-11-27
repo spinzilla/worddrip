@@ -4,6 +4,7 @@ import BrowsePanel from './BrowsePanel';
 import DuePanel from './DuePanel';
 import FirstTestPanel from './FirstTestPanel';
 import DailyWordsCard from './DailyWordsCard';
+import TodayCard from './TodayCard';
 import ImportPanel from './ImportPanel';
 import ExportPanel from './ExportPanel';
 import InboxPanel from './InboxPanel';
@@ -38,7 +39,7 @@ function FabMenu({ count, onQuick }: { count: number; onQuick: () => void }) {
   return (
     <div data-no-lookup="" data-testid="vocab-fab">
       {open && <div className="fixed inset-0 z-40 bg-ink/25 fade-in" data-testid="vocab-fab-backdrop" onClick={() => setOpen(false)} />}
-      <div className="fixed right-4 z-40 flex flex-col items-end gap-3" style={{ bottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))' }}>
+      <div data-fab="" className="fixed right-4 z-40 flex flex-col items-end gap-3" style={{ bottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))' }}>
         {open && (
           <>
             <button type="button" onClick={() => pick(() => openManualAdd())} data-testid="vocab-add" className={item} style={{ animationDelay: '60ms' }}>
@@ -63,7 +64,8 @@ export default function VocabPage() {
   const t = useT();
   // 识别完成提示条点了「去确认」：直接落在录笔记（词库页还没挂载时靠挂载时读标记，已挂载时靠事件）。
   const [view, setView] = useState<View>(() => consumeOpenInbox() ? 'inbox' : 'browse');
-  const [wordStart] = useState(0);
+  // 「今天」卡片的「开始复习」：给到期面板一个新的请求编号，由它自己出题（和以前一样只负责打开）。
+  const [dueStart, setDueStart] = useState(0);
   // 离开「导入」时让到期 / 首考重新读一次（刚导入的词要能出现）；其余切换不重读，复习区不闪。
   const [dataKey, setDataKey] = useState(0);
   const [listeningStart, setListeningStart] = useState(0);
@@ -147,11 +149,13 @@ export default function VocabPage() {
         <>
           {/* 手机版（用户 2026-11-12：只用来复习和记词）：第一屏就是今日到期，然后是记词入口，再是浏览。 */}
           <h1 className="sr-only">{t('nav.vocab')}</h1>
+          {/* 101：「今天」卡片是页面上第一张卡（SyncNudge 有提示时在它下面）。 */}
+          <TodayCard onReview={which => { if (which === 'vocab') setDueStart(n => n + 1); else { setView('listening'); setListeningStart(n => n + 1); } }} />
           {/* 063：今日到期、首考、两个大按钮在任何标签下都不动；大按钮只做动作，只有下面的小标签切视图。 */}
           <div>
             <DailyWordsCard />
             {/* 065：手机上切视图不重新读取（读取时「待考察」那段会消失几帧，页面变短）；数据变化由各面板自己的事件刷新。 */}
-            <DuePanel refreshKey="m" startRequest={wordStart} />
+            <DuePanel refreshKey="m" startRequest={dueStart} />
             <FirstTestPanel refreshKey="m" />
           </div>
           {/* 065：四个视图一条分段切换条（浅底 + 选中白底），四段等宽一行；随手记未整理数做成右上角小角标，不占宽度。 */}
@@ -201,10 +205,12 @@ export default function VocabPage() {
               </button>
             </div>
           </div>
+          {/* 101：页头下面第一张卡就是「今天」。 */}
+          <TodayCard onReview={which => { if (which === 'vocab') setDueStart(n => n + 1); else { setView('listening'); setListeningStart(n => n + 1); } }} />
           {/* 复习区：宽屏两列并排，窄窗口上下排；不论切到哪个视图都在，切视图时不重读（和手机一致）。 */}
           <DailyWordsCard />
           <div className="mb-3 grid items-start gap-4 lg:grid-cols-2 [&>section]:mb-0">
-            <DuePanel refreshKey={`d${dataKey}`} />
+            <DuePanel refreshKey={`d${dataKey}`} startRequest={dueStart} />
             <FirstTestPanel refreshKey={`d${dataKey}`} />
           </div>
           <div className="mb-5 flex flex-wrap items-center gap-x-2 text-xs text-mute" aria-label="听力单词卡" data-testid="listening-entry-row">

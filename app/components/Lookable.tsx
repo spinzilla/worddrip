@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import DefinitionPanel from './DefinitionPanel';
 import { useLookup } from '../hooks/useLookup';
 import { isBlockedWord, scrubDefinition, scrubText, sentenceAround, wordAt } from '../utils/clickWords';
+import { LEAK_MASK } from '../utils/vocab/recall';
 
 // caretRangeFromPoint 是 Chromium / WebKit 的接口，TypeScript 的 DOM 类型还没写全。
 type PointDocument = Document & {
@@ -45,7 +46,9 @@ export function findWordAt(x: number, y: number) {
  * 让容器里已有的英文纯文本都能点词查词。
  * 不包输入框、按钮和链接；拖选文字时不弹卡，复制和输入操作不受影响。
  * targets 非空时表示正在作答：目标词不能点，其余词的语境、AI 请求和卡片都遮住目标词及变形。
- * addSource（042）：查词卡上「加入词库」写的来源（词库、教练、复习……）；不传或正在作答时不显示这个按钮。
+ * addSource（042）：查词卡上「加入词库」写的来源（词库、教练、复习……）；不传就不显示这个按钮。
+ * 104：作答中也给「加入词库」。卡片显示的是打码后的内容，加入时用没打码的原始查词结果（prefill）；
+ * 如果词典给的原形本身就是答案词，就不给按钮（否则答案词会被写进预填表单）。
  */
 export default function Lookable({ children, targets = [], zIndex = 70, className = 'contents', addSource }: {
   children: React.ReactNode;
@@ -57,6 +60,8 @@ export default function Lookable({ children, targets = [], zIndex = 70, classNam
   const guarded = targets.length > 0;
   const scrub = useCallback((text: string) => scrubText(text, targets), [targets]);
   const { def, lookup, explain, closeDef } = useLookup('en', '', '', { scrub: guarded ? scrub : undefined });
+  // 没打码的那句话，给「加入词库」预填例句用（def.context 已经是打码后的）。
+  const rawLine = useRef('');
 
   useEffect(() => {
     if (!def.word) return;
@@ -97,15 +102,22 @@ export default function Lookable({ children, targets = [], zIndex = 70, classNam
       before.detach();
     }
     range.detach();
-    void lookup(found.word, sentenceAround(context, start, end), '', anchor);
+    const line = sentenceAround(context, start, end);
+    // 页面上这句话本身已经是打码的（DOM 里就是 ___）：含打码就不预填例句，免得把 ___ 存进词库。
+    rawLine.current = guarded && line.includes(LEAK_MASK) ? '' : line;
+    void lookup(found.word, line, '', anchor);
   };
 
   const visibleDef = guarded ? scrubDefinition(def, scrub) : def;
+  // 词典给的原形（或 AI 给的原形）是答案词时，不给「加入词库」，免得答案词被预填进去。
+  const headwordIsTarget = guarded && ((def.dict ?? []).some(entry => isBlockedWord(entry.word, targets))
+    || (!!def.data && isBlockedWord(def.data.word, targets)));
+  const vocab = addSource && !headwordIsTarget ? { source: addSource, sentence: rawLine.current, prefill: def } : null;
   return (
     <div className={className} onClick={onClick} data-lookup-root="">
       {children}
       {visibleDef.word && <DefinitionPanel def={visibleDef} onClose={closeDef} onExplain={explain} zIndex={zIndex}
-        vocab={addSource && !guarded ? { source: addSource } : null} />}
+        vocab={vocab} />}
     </div>
   );
 }

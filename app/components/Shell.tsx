@@ -78,7 +78,7 @@ const Shell: React.FC<{ active: AppState; onNav: (s: AppState) => void; onAdd: (
     </header>
     <UpdateBanner />
     <main className="flex-1 overflow-y-auto">
-      <div className={`max-w-[1280px] mx-auto ${IS_MOBILE ? 'px-4' : 'px-6'} md:px-12 lg:px-24 pt-4 pb-12`}>{children}</div>
+      <div className={`max-w-[1280px] mx-auto ${IS_MOBILE ? 'px-4' : 'px-6'} md:px-12 lg:px-24 pt-4 pb-12 max-[639px]:pb-[calc(9.5rem+env(safe-area-inset-bottom,0px))]`}>{children}</div>
     </main>
   </div>
   );

@@ -142,11 +142,40 @@ CREATE TABLE review_log (
 CREATE INDEX review_log_word_date ON review_log(word_id, review_date);
 "#;
 
-const CREATE_V4_SCHEMA: &str = r#"
-ALTER TABLE review_word ADD COLUMN source TEXT NOT NULL DEFAULT 'Hermes 词库';
-ALTER TABLE review_word ADD COLUMN verification_status TEXT NOT NULL DEFAULT '未查证'
-  CHECK (verification_status IN ('未查证', '词典或ACL已查', '老师确认'));
-"#;
+/// 加列前先看列在不在：在就跳过。
+/// 备份恢复、半途失败等情况下 user_version 可能和表结构对不上，直接重复 ADD COLUMN 会让启动失败（见 109 卡）。
+fn add_column_if_missing(conn: &Connection, table: &str, column: &str, definition: &str) -> rusqlite::Result<()> {
+  let names = {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = stmt
+      .query_map([], |row| row.get::<_, String>(1))?
+      .collect::<rusqlite::Result<Vec<_>>>()?;
+    names
+  };
+  if !names.iter().any(|name| name == column) {
+    conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition};"))?;
+  }
+  Ok(())
+}
+
+/// v4：review_word 增加来源和查证状态两列（幂等）。
+fn add_v4_columns(conn: &Connection) -> rusqlite::Result<()> {
+  add_column_if_missing(conn, "review_word", "source", "TEXT NOT NULL DEFAULT 'Hermes 词库'")?;
+  add_column_if_missing(
+    conn,
+    "review_word",
+    "verification_status",
+    "TEXT NOT NULL DEFAULT '未查证' CHECK (verification_status IN ('未查证', '词典或ACL已查', '老师确认'))",
+  )
+}
+
+/// v16：vocab_example 增加听力原句的可空片段列（幂等）。
+fn add_v16_columns(conn: &Connection) -> rusqlite::Result<()> {
+  add_column_if_missing(conn, "vocab_example", "clip_video_id", "TEXT")?;
+  add_column_if_missing(conn, "vocab_example", "clip_video_name", "TEXT")?;
+  add_column_if_missing(conn, "vocab_example", "clip_start", "REAL")?;
+  add_column_if_missing(conn, "vocab_example", "clip_end", "REAL")
+}
 
 const CREATE_V5_SCHEMA: &str = r#"
 CREATE TABLE coach_essay (
@@ -381,7 +410,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
   }
   if version <= 3 {
     let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(CREATE_V4_SCHEMA)?;
+    add_v4_columns(&tx)?;
     tx.pragma_update(None, "user_version", 4)?;
     tx.commit()?;
   }
@@ -459,12 +488,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
   if version <= 15 {
     // 100 听力原句：只补可空列，保留 source 的 CHECK 和全部老数据，旧版同步时可丢掉这些列。
     let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(
-      "ALTER TABLE vocab_example ADD COLUMN clip_video_id TEXT;
-       ALTER TABLE vocab_example ADD COLUMN clip_video_name TEXT;
-       ALTER TABLE vocab_example ADD COLUMN clip_start REAL;
-       ALTER TABLE vocab_example ADD COLUMN clip_end REAL;",
-    )?;
+    add_v16_columns(&tx)?;
     tx.pragma_update(None, "user_version", 16)?;
     tx.commit()?;
   }
@@ -557,6 +581,13 @@ fn migrate_v15_at(conn: &Connection, today: &str) -> rusqlite::Result<()> {
 mod tests {
   use super::*;
   use rusqlite::params;
+
+  /// 旧版 v4 的建列 SQL，只给测试造老库用；生产迁移改用幂等的 add_v4_columns。
+  const CREATE_V4_SCHEMA: &str = r#"
+ALTER TABLE review_word ADD COLUMN source TEXT NOT NULL DEFAULT 'Hermes 词库';
+ALTER TABLE review_word ADD COLUMN verification_status TEXT NOT NULL DEFAULT '未查证'
+  CHECK (verification_status IN ('未查证', '词典或ACL已查', '老师确认'));
+"#;
 
   fn memory_db() -> Connection {
     Connection::open_in_memory().unwrap()
@@ -1226,6 +1257,37 @@ mod tests {
       |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
     ).unwrap();
     assert_eq!(row, ("Old example.".into(), None, None, None, None));
+  }
+
+  /// 109：库里 clip 列已经存在，但 user_version 被降回 14 或 15（备份恢复、半途失败等），
+  /// 升级不能因为「重复加列」失败，老数据要留着，版本最终是 16。
+  #[test]
+  fn v16_upgrade_skips_clip_columns_that_already_exist() {
+    for old_version in [14, 15] {
+      let conn = memory_db();
+      migrate(&conn).unwrap();
+      conn.execute(
+        "INSERT INTO vocab_example (word_key, word, sentence, source, created_at, clip_video_id, clip_start)
+         VALUES ('word', 'word', 'Kept example.', '自己写', 'old-time', 'vid-1', 1.5)",
+        [],
+      ).unwrap();
+      conn.pragma_update(None, "user_version", old_version).unwrap();
+
+      migrate(&conn).unwrap_or_else(|e| panic!("从 v{old_version} 升级失败：{e}"));
+
+      let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+      assert_eq!(version, 16, "从 v{old_version} 升级后版本应为 16");
+      let mut stmt = conn.prepare("PRAGMA table_info(vocab_example)").unwrap();
+      let names: Vec<String> = stmt.query_map([], |row| row.get::<_, String>(1)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+      for column in ["clip_video_id", "clip_video_name", "clip_start", "clip_end"] {
+        assert_eq!(names.iter().filter(|n| *n == column).count(), 1, "列 {column} 不应重复");
+      }
+      let row: (String, Option<String>, Option<f64>) = conn.query_row(
+        "SELECT sentence, clip_video_id, clip_start FROM vocab_example WHERE word_key = 'word'", [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+      ).unwrap();
+      assert_eq!(row, ("Kept example.".into(), Some("vid-1".into()), Some(1.5)));
+    }
   }
 
   #[test]

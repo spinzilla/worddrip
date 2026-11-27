@@ -30,6 +30,8 @@ import { markInterruptedJobs, startImportListener } from './utils/importJob';
 import { isDefault, loose, matches } from './utils/shortcuts';
 import { getLoop, setLoopOn, useLoop } from './utils/loop';
 import { countLine } from './utils/today';
+import { logStudy } from './utils/studyLog';
+import { onTodayGoto } from './utils/todayGoto';
 import { deleteCards, keepOrphans, orphanCards } from './utils/review';
 import { startClips } from './utils/clips';
 import { CustomConfig, CustomPick } from './utils/customPick';
@@ -166,7 +168,7 @@ export default function App() {
     onAutoAdvance: () => {
       // Continuous blur play and watch-only lines roll past on their own; those aren't practised.
       const watched = !!custom?.watch.has(subtitles[currentSubtitleIndex]?.id);
-      if (!watched && !(learningMode === LearningMode.BLUR && blurPlaybackMode === BlurPlaybackMode.CONTINUOUS)) countLine();
+      if (!watched && !(learningMode === LearningMode.BLUR && blurPlaybackMode === BlurPlaybackMode.CONTINUOUS)) { countLine(); logStudy('listen'); }
       if (currentSubtitleIndex < subtitles.length - 1) {
         setCurrentSubtitleIndex(prev => prev + 1);
         setMode(PracticeMode.LISTENING);
@@ -374,6 +376,21 @@ export default function App() {
     else togglePlay();
   }, [togglePlay, isPlaying]);
 
+  // 101 词库页「今天」卡片的跳转：回视频页 / 接着练最近的视频 / 去写作练习。
+  const todayGotoRef = useRef<(go: import('./utils/todayGoto').TodayGoto) => void>(() => {});
+  todayGotoRef.current = go => {
+    if (go.kind === 'writing') {
+      try { localStorage.setItem('english-studio.coach.tab', 'writing'); } catch { /* 记不住就落在上次的标签 */ }
+      setAppState(AppState.COACH);
+    } else if (go.kind === 'video') {
+      goHome();
+    } else {
+      VideoStorage.getVideoRecord(go.videoId).then(record => {
+        if (record) handleResume(record, record.learningMode ?? LearningMode.DICTATION); else goHome();
+      }).catch(() => goHome());
+    }
+  };
+  useEffect(() => onTodayGoto(go => todayGotoRef.current(go)), []);
   const exitPractice = () => { setShowComplete(false); goHome(); customRef.current = null; setCustom(null); };
 
   // "Next set" on the custom done overlay: same choices, from where this set ended.

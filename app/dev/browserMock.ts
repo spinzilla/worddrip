@@ -308,6 +308,8 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case 'vocab_browse':
       return emptyBrowse();
+    case 'vocab_review_days':
+      return [];
     case 'vocab_notes':
       return []; // 手机首页（词库）要一个数组，否则整页崩（077 手机测试补）
     case 'import_tools':

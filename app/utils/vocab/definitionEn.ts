@@ -20,6 +20,7 @@ export const ONLINE_MIN_INTERVAL_MS = 500;
 export const MAX_DEFINITION_CHARS = 1000;
 
 export const definitionKey = (word: string) => normalizeText(word);
+export const normalizeDefinitionQuery = (word: string): string => word.trim().replace(/\s+/g, ' ');
 
 export const isMine = (item: Pick<VocabDefinitionEn, 'source'>) => item.source === MINE;
 
@@ -32,6 +33,7 @@ export function sourceLabel(source: string): string {
     case 'dict:wiktionary': return '来自 Wiktionary';
     case 'dict:local-wiktionary': return '来自 本地 Wiktionary';
     case 'dict:local': return '来自 本地词典';
+    case 'dict:ai': return '来自 AI';
     default: return `来自 ${source.replace(/^dict:/, '')}`;
   }
 }
@@ -121,17 +123,23 @@ export function pickDictItems(entries: readonly DictEntry[] | null | undefined):
 
 /** 查词典的结果：来源、取到的义项、是不是在线查的（在线要限速）。 */
 export interface DictFound { source: string; items: DefinitionEnItem[]; online: boolean }
-/** 查一个词：查不到返回 null；断网等错误由调用方当作「查不到」处理。 */
-export type DictFinder = (word: string) => Promise<{ entries: DictEntry[]; source: string; online: boolean } | null>;
+export interface DictAttempt { source: string; status: 'found' | 'empty' | 'parsed-empty' | 'error' | 'skipped'; reason?: string }
+/** 查一个词：第二个参数可接收各来源的诊断；查不到返回 null。 */
+export type DictFinder = (word: string, report?: (attempt: DictAttempt) => void) => Promise<{ entries: DictEntry[]; source: string; online: boolean } | null>;
 
 /** 查一个词的英英释义。查不到、断网、没有英文义项都返回 null（不抛错、不写空记录）。 */
-export async function findDictDefinitions(word: string, find: DictFinder): Promise<DictFound | null> {
+export async function findDictDefinitions(word: string, find: DictFinder, report?: (attempt: DictAttempt) => void): Promise<DictFound | null> {
   try {
-    const hit = await find(word);
+    const hit = await find(word, report);
     if (!hit) return null;
     const items = pickDictItems(hit.entries);
-    return items.length ? { source: hit.source, items, online: hit.online } : null;
-  } catch {
+    if (items.length) return { source: hit.source, items, online: hit.online };
+    report?.({ source: hit.source, status: 'parsed-empty', reason: '来源返回了词条，但没有解析出可用的英文释义' });
+    return null;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    report?.({ source: 'dictionary', status: 'error', reason });
+    console.warn(`[英英释义] ${word} 查词失败：${reason}`);
     return null;
   }
 }

@@ -80,9 +80,9 @@ for (const file of walk('components')) {
   assert.doesNotMatch(text, /[🌱✅🧊]/u, `${file} 里不能再有 🌱 / ✅ / 🧊（界面改用文字标签）`);
 }
 const recall = fs.readFileSync('components/vocab/RecallReview.tsx', 'utf8');
-assert.match(recall, /const addSource = phase === 'write' \|\| lookupTargets\.length > 0 \? undefined/, '复习/首考作答中不能给「加入词库」');
+assert.match(recall, /const addSource = firstTest \? '首考' : '复习';/, '104：复习/首考作答中也要给「加入词库」（来源照常记首考/复习）');
 const lookable = fs.readFileSync('components/Lookable.tsx', 'utf8');
-assert.match(lookable, /vocab=\{addSource && !guarded \?/, '防泄题（targets 非空）时 Lookable 不给「加入词库」');
+assert.match(lookable, /const vocab = addSource && !headwordIsTarget \? \{ source: addSource, sentence: rawLine\.current, prefill: def \} : null;/, '104：作答中加入词库用没打码的 prefill；词典原形是答案词时不给按钮');
 for (const [file, source] of [['components/Studio.tsx', '精听'], ['components/WatchPage.tsx', '看剧'], ['pro/ListenPage.tsx', '精听'], ['pro/ReaderPage.tsx', '阅读'], ['components/coach/CoachPage.tsx', '教练'], ['components/vocab/VocabPage.tsx', '词库'], ['components/vocab/Flashcards.tsx', '词库']]) {
   assert.ok(fs.readFileSync(file, 'utf8').includes(source), `${file} 的查词卡要写来源「${source}」`);
 }

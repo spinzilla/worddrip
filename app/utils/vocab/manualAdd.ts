@@ -1,5 +1,6 @@
 import type { BrowseReviewWord, ManualAddRequest } from './types';
 import type { ListeningClip } from './listeningExample';
+import { findDictDefinitions, type DictAttempt, type DictFinder, type DictFound } from './definitionEn';
 
 /**
  * 042 手动加词：表单默认值、查重、从查词卡结果预填、跨页面打开表单。
@@ -111,7 +112,15 @@ export function prefillFromLookup(result: LookupResult, sentence = ''): Partial<
   const clicked = (result.word ?? '').trim();
   const putMeaning = (text: string) => {
     if (!text) return;
-    if (CJK.test(text)) fill.chinese = text; else fill.english = text;
+    const chineseAt = text.search(CJK);
+    if (chineseAt < 0) {
+      fill.english = text;
+      return;
+    }
+    const english = text.slice(0, chineseAt).trim();
+    const chinese = text.slice(chineseAt).trim();
+    if (english) fill.english = english;
+    if (chinese) fill.chinese = chinese;
   };
   const senses = (result.dict ?? []).flatMap(entry => entry.senses.map(sense => ({ entry, sense })));
   if (senses.length > 0) {
@@ -132,6 +141,15 @@ export function prefillFromLookup(result: LookupResult, sentence = ''): Partial<
   const line = sentence.replace(/\s+/g, ' ').trim();
   if (line) fill.example = line;
   return fill;
+}
+
+/**
+ * 「查词典预填」的英英来源链：第一次查词已经断网（offline）时直接返回 null，不把整条来源链再查一遍（断网时会等很久）。
+ * 没断网但没查到时照常查一遍。
+ */
+export async function findDictForFill(word: string, find: DictFinder, firstOffline: boolean, report?: (attempt: DictAttempt) => void): Promise<DictFound | null> {
+  if (firstOffline) return null;
+  return findDictDefinitions(word, find, report);
 }
 
 /** 「查词典填写」：只填用户还空着的格子，已经手写的内容不覆盖。词本身不动。 */

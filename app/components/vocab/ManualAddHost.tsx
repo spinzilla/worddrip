@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Plus, Search, X } from 'lucide-react';
+import * as AI from '../../utils/ai';
+import { getDictSources } from '../../utils/dictionary';
 import { vocabApi } from '../../utils/vocab/api';
+import { defaultFinder } from '../../utils/vocab/definitionEnDict';
+import type { DictAttempt } from '../../utils/vocab/definitionEn';
 import { buildLibrary, statusText, wordKey } from '../../utils/vocab/library';
 import {
-  emptyForm, findExisting, mergeLookup, notifyVocabChanged, onManualAddRequest, prefillFromLookup, toRequest, validateForm,
+  emptyForm, findDictForFill, findExisting, mergeLookup, notifyVocabChanged, onManualAddRequest, prefillFromLookup, toRequest, validateForm,
   type ManualForm, type VocabAddRequest,
 } from '../../utils/vocab/manualAdd';
 import { groupNotes, removeNote, upsertNote } from '../../utils/vocab/notes';
@@ -73,6 +77,9 @@ function AddForm({ initial, listeningClip, onClose, onSaved, onOpenExisting }: {
   const [error, setError] = useState('');
   const [dup, setDup] = useState<BrowseReviewWord[] | null>(null);
   const [lookupNote, setLookupNote] = useState<LookupNote>(null);
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const currentForm = useRef(form);
+  currentForm.current = form;
   const wordRef = useRef<HTMLInputElement>(null);
   const dupRef = useRef<HTMLDivElement>(null);
   // 「查词典填写」走和查词卡同一套流程：本地/在线词典优先，查不到再问 AI；没配模型就只查词典。
@@ -87,14 +94,80 @@ function AddForm({ initial, listeningClip, onClose, onSaved, onOpenExisting }: {
     if (!waiting.current || def.loading || !def.word) return;
     if (!def.dict && !def.data && !def.failed) return;
     waiting.current = false;
-    if (def.failed) {
-      setLookupNote({ tone: 'error', text: `没查到可填的内容：${def.error ?? '词典和 AI 都没有结果'}` });
+    const fill = prefillFromLookup(def, '');
+    const needsEnglish = !currentForm.current.english.trim() && !fill.english;
+    if (!needsEnglish) {
+      setForm(current => mergeLookup(current, fill));
+      setLookupNote({ tone: 'ok', text: def.data && !def.dict ? '已用 AI 查词结果填写空着的格子，请核对后再保存。' : '已用词典结果填写空着的格子，可以再改。' });
       return;
     }
-    const fill = prefillFromLookup(def, '');
-    setForm(current => mergeLookup(current, fill));
-    setLookupNote({ tone: 'ok', text: def.dict ? '已用词典结果填写空着的格子，可以再改。' : '已用 AI 查词结果填写空着的格子，请核对后再保存。' });
-  }, [def]);
+
+    // 第一次查词已经断网：不再把英英来源链重查一遍（断网时会等很久才出提示）。
+    if (def.offline) {
+      setForm(current => mergeLookup(current, fill));
+      const prefix = fill.chinese ? '已填中文意思，但没查到英英释义。' : '没查到英英释义。';
+      setLookupNote({ tone: 'error', text: `${prefix}${t('definition.dictOffline')}` });
+      return;
+    }
+
+    let cancelled = false;
+    setLookupBusy(true);
+    void (async () => {
+      const attempts: DictAttempt[] = [];
+      let english = '';
+      let pos = fill.pos ?? '';
+      let source: 'dictionary' | 'ai' | '' = '';
+      const found = await findDictForFill(def.word!, defaultFinder, !!def.offline, attempt => attempts.push(attempt));
+      if (cancelled) return;
+      if (found?.items[0]) {
+        english = found.items[0].text;
+        pos ||= found.items[0].pos ?? '';
+        source = 'dictionary';
+      } else if (AI.aiReady() && !def.failed) {
+        try {
+          const data = await AI.getWordDefinition(def.word!, currentForm.current.example.trim());
+          if (cancelled) return;
+          if (!data.definition.trim()) {
+            // 113：AI 回了空释义 = 没查到，不能显示「已填写」。
+            setForm(current => mergeLookup(current, fill));
+            setLookupNote({ tone: 'error', text: `没能补上英英释义：${t('definition.lookupNotFound')}` });
+            return;
+          }
+          english = data.definition;
+          pos ||= data.partOfSpeech;
+          source = 'ai';
+        } catch (reason) {
+          const message = reason instanceof Error ? reason.message : String(reason);
+          console.error('Manual-add AI lookup failed:', message);
+          setForm(current => mergeLookup(current, fill));
+          const safeMessage = message === t('ai.noKeyError') ? message : t('definition.aiFailed');
+          setLookupNote({ tone: 'error', text: `没能补上英英释义：${safeMessage}` });
+          return;
+        }
+      }
+      if (cancelled) return;
+      setForm(current => mergeLookup(current, { ...fill, ...(english ? { english, pos } : {}) }));
+      if (source === 'ai') {
+        setLookupNote({ tone: 'ok', text: '已用 AI 查词结果填写空着的格子，请核对后再保存。' });
+      } else if (source === 'dictionary') {
+        setLookupNote({ tone: 'ok', text: '已用词典结果填写空着的格子，可以再改。' });
+      } else {
+        const settings = getDictSources();
+        const reason = def.failed && def.error
+          ? def.error
+          : attempts.some(attempt => attempt.status === 'error')
+            ? t('definition.dictOffline')
+            : !settings.online && settings.local
+              ? t('definition.noLocalDict')
+              : !settings.online && !settings.local
+                ? t('definition.dictsOff')
+                : t('definition.notFound');
+        const prefix = fill.chinese ? '已填中文意思，但没查到英英释义。' : '没查到英英释义。';
+        setLookupNote({ tone: 'error', text: `${prefix}${reason}` });
+      }
+    })().finally(() => { if (!cancelled) setLookupBusy(false); });
+    return () => { cancelled = true; };
+  }, [def, t]);
 
   const set = (key: keyof ManualForm) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const value = event.target.value;
@@ -145,7 +218,7 @@ function AddForm({ initial, listeningClip, onClose, onSaved, onOpenExisting }: {
     }
   };
 
-  const looking = waiting.current && def.loading;
+  const looking = lookupBusy || (waiting.current && def.loading);
   return (
     <form onSubmit={event => { event.preventDefault(); void save(false); }} data-testid="manual-add-form" noValidate className={IS_MOBILE ? 'flex flex-1 flex-col' : undefined}>
       <h2 className="pr-10 text-lg font-semibold text-ink">添加词条</h2>

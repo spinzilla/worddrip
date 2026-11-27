@@ -19,6 +19,7 @@ import { hasKana, loadJa } from '../utils/japanese';
 import { prepareSrc, readCacheText, videoSrcFromPath } from './platform/desktop';
 import { Dictation, GradeBar, WordFace } from './ReviewFaces';
 import { Header, btnPrimary } from './ui';
+import { logStudy } from '../utils/studyLog';
 
 type Found = { id: string; src: string | null; trans: string | null };
 
@@ -111,6 +112,7 @@ export const Review: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const grade = (g: Grade) => {
     if (!card || !at) return;
     recordOutcome(card, g, at).catch(console.error);
+    logStudy('review');
     if (g === Rating.Again) {
       try { const again = { ...card, fsrs: schedule(card, g, at).fsrs }; setQueue(q => (Array.isArray(q) ? [...q, again] : q)); } catch (e) { console.error(e); }
     }

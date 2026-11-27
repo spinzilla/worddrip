@@ -2,7 +2,11 @@
 // 依赖（查词典、存库、判断这个词有没有英英释义）都能注入，单元测试用假的。
 // 限速不在这里：在线查词的限速在 definitionEnDict.ts 的 throttleOnline（每秒不超过 2 个），本地词典不限。
 import { findDictDefinitions } from './definitionEn';
-import type { DictFinder, DictFound } from './definitionEn';
+import type { DefinitionEnItem } from './types';
+import type { DictAttempt, DictFinder, DictFound } from './definitionEn';
+
+/** 每个查不到的词只计一个最终原因：AI 请求出错时计 aiError，否则计词典原因（AI 没配置时以词典原因为准）。 */
+export interface DefinitionFailureCounts { network: number; noDefinition: number; unavailable: number; aiError: number }
 
 export interface DefinitionJobState {
   running: boolean;
@@ -22,10 +26,13 @@ export interface DefinitionJobState {
   /** 最近一个处理的词，进度条下面显示。 */
   current: string;
   error: string;
+  /** 查不到词的词典原因，以及 AI 兜底状态。 */
+  failures: DefinitionFailureCounts;
 }
 
 export const emptyJobState = (): DefinitionJobState => ({
   running: false, total: 0, done: 0, found: 0, missing: 0, bySource: {}, cancelled: false, finished: false, current: '', error: '',
+  failures: { network: 0, noDefinition: 0, unavailable: 0, aiError: 0 },
 });
 
 export interface DefinitionJobDeps {
@@ -34,6 +41,8 @@ export interface DefinitionJobDeps {
   hasEnglish: (word: string) => Promise<boolean> | boolean;
   /** 把查到的存进词库。 */
   save: (word: string, found: DictFound) => Promise<void>;
+  /** 可选 AI 兜底；批量任务不带这个依赖时仍只查词典。 */
+  ai?: { ready: () => boolean; find: (word: string) => Promise<DefinitionEnItem | null> };
 }
 
 /** 结束后的一句话报告。 */
@@ -42,11 +51,23 @@ export function jobReport(state: DefinitionJobState): string {
   const head = state.cancelled ? '已取消，' : '';
   const names: Record<string, string> = {
     'dict:youdao': '有道', 'dict:cambridge': '剑桥', 'dict:wiktionary': 'Wiktionary',
-    'dict:local': '本地词典', 'dict:local-wiktionary': '本地 Wiktionary',
+    'dict:local': '本地词典', 'dict:local-wiktionary': '本地 Wiktionary', 'dict:ai': 'AI',
   };
   const detail = Object.entries(state.bySource).map(([source, count]) => `${names[source] ?? source.replace(/^dict:/, '')} ${count}`).join('、');
-  return `${head}补了 ${state.found} 个${detail ? `（${detail}）` : ''}，查不到 ${state.missing} 个${state.cancelled ? `（还有 ${Math.max(0, state.total - state.done)} 个没处理，已补的保留）` : ''}`;
+  const causes = [
+    state.failures.network ? `网络连不上 ${state.failures.network} 个` : '',
+    state.failures.noDefinition ? `词典没有释义 ${state.failures.noDefinition} 个` : '',
+    state.failures.unavailable ? `词典没开或没安装 ${state.failures.unavailable} 个` : '',
+    state.failures.aiError ? `AI 出错 ${state.failures.aiError} 个` : '',
+  ].filter(Boolean).join('；');
+  return `${head}补了 ${state.found} 个${detail ? `（${detail}）` : ''}，查不到 ${state.missing} 个${causes ? `（${causes}）` : ''}${state.cancelled ? `（还有 ${Math.max(0, state.total - state.done)} 个没处理，已补的保留）` : ''}`;
 }
+
+const failureOf = (attempts: readonly DictAttempt[]): keyof DefinitionFailureCounts => {
+  if (attempts.some(attempt => attempt.status === 'error')) return 'network';
+  if (attempts.some(attempt => attempt.status === 'empty' || attempt.status === 'parsed-empty')) return 'noDefinition';
+  return attempts.length > 0 && attempts.every(attempt => attempt.status === 'skipped') ? 'unavailable' : 'noDefinition';
+};
 
 export function createDefinitionJob(deps: DefinitionJobDeps) {
   let state = emptyJobState();
@@ -73,7 +94,22 @@ export function createDefinitionJob(deps: DefinitionJobDeps) {
       set({ current: word });
       // 查词前再看一眼：用户可能已经在别处给它写了释义。
       if (await deps.hasEnglish(word)) { set({ total: state.total - 1 }); continue; }
-      const found = await findDictDefinitions(word, deps.find);
+      const attempts: DictAttempt[] = [];
+      let found = await findDictDefinitions(word, deps.find, attempt => attempts.push(attempt));
+      if (mine.cancelled) break;
+      // AI 没配置不算一个原因：这个词的最终原因仍以前面的词典原因为准。
+      let aiError = false;
+      if (!found && deps.ai && deps.ai.ready()) {
+        try {
+          const item = await deps.ai.find(word);
+          if (item?.text.trim()) found = { source: 'dict:ai', items: [item], online: false };
+          else aiError = true;
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          console.warn(`[英英释义] ${word} / AI 兜底失败：${reason}`);
+          aiError = true;
+        }
+      }
       if (mine.cancelled) break;
       if (found) {
         try {
@@ -87,7 +123,12 @@ export function createDefinitionJob(deps: DefinitionJobDeps) {
           set({ done: state.done + 1, missing: state.missing + 1, error: error instanceof Error ? error.message : String(error) });
         }
       } else {
-        set({ done: state.done + 1, missing: state.missing + 1 });
+        const cause: keyof DefinitionFailureCounts = aiError ? 'aiError' : failureOf(attempts);
+        set({
+          done: state.done + 1,
+          missing: state.missing + 1,
+          failures: { ...state.failures, [cause]: state.failures[cause] + 1 },
+        });
       }
     }
   }

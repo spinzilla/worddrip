@@ -257,6 +257,7 @@ fn source_label(source: &str) -> String {
     "dict:wiktionary" => "来自 Wiktionary".into(),
     "dict:local-wiktionary" => "来自 本地 Wiktionary".into(),
     "dict:local" => "来自 本地词典".into(),
+    "dict:ai" => "来自 AI".into(),
     other => format!("来自 {}", other.trim_start_matches("dict:")),
   }
 }
@@ -308,6 +309,13 @@ mod tests {
 
   fn add(conn: &Connection, word: &str, source: &str, items: Vec<DefinitionEnItem>, time: &str) -> Vec<VocabDefinitionEn> {
     add_with_time(conn, DefinitionEnAddRequest { word: word.into(), source: source.into(), items }, time).unwrap()
+  }
+
+  #[test]
+  fn source_label_for_ai_is_ai() {
+    // 105 提示 3：AI 兜底来源导出时要写「来自 AI」，不能落到通用分支写成「来自 ai」。
+    assert_eq!(source_label("dict:ai"), "来自 AI");
+    assert_eq!(source_label("dict:cambridge"), "来自 剑桥英英");
   }
 
   #[test]

@@ -90,6 +90,12 @@ pub fn vocab_review_flagged() -> Result<Vec<super::review::FlaggedSurface>, Stri
   super::review::flagged_at(&schema::db_path())
 }
 
+/// 学习打卡：review_log 按天的条数（只读，库不存在时返回空）。
+#[tauri::command]
+pub fn vocab_review_days(limit: Option<i64>) -> Result<Vec<super::review::ReviewDay>, String> {
+  super::review::days_at(&schema::db_path(), limit.unwrap_or(400))
+}
+
 /// 修改词条来源与查证状态；复习状态和原始行不受影响。
 #[tauri::command]
 pub fn vocab_review_metadata_update(

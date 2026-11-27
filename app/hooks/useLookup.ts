@@ -57,13 +57,21 @@ export const useLookup = (dictLang: DictLang | null, currentContext: string, cur
     }
     if (!ai) {
       const error = t(offline ? 'definition.dictOffline' : off === 'all' ? 'definition.dictsOff' : off === 'noLocal' ? 'definition.noLocalDict' : dictLang ? 'definition.notFound' : 'definition.noDictLang');
-      return setDef({ ...emptyDefinition, word, anchor, failed: true, error, context });
+      return setDef({ ...emptyDefinition, word, anchor, failed: true, error, context, offline });
     }
     try {
       const data = await AI.getWordDefinition(clean(word), context, near, aiCulture);
+      if (!(data.definition ?? '').trim()) {
+        if (mine()) setDef({ ...emptyDefinition, word, anchor, failed: true, error: t('definition.lookupNotFound'), context, offline });
+        return;
+      }
       if (mine()) setDef({ ...emptyDefinition, word, anchor, data, context });
     } catch (e) {
-      if (mine()) setDef({ ...emptyDefinition, word, anchor, failed: true, error: (e as Error).message, context });
+      // 104：技术报错只写诊断日志，卡片上给人话（没配 AI 密钥那句本身就是人话，原样显示）。
+      console.error('AI lookup failed:', e);
+      const message = (e as Error).message;
+      const error = message === t('ai.noKeyError') ? message : t('definition.lookupFailed');
+      if (mine()) setDef({ ...emptyDefinition, word, anchor, failed: true, error, context, offline });
     }
   };
 
@@ -74,7 +82,9 @@ export const useLookup = (dictLang: DictLang | null, currentContext: string, cur
       const pick = await AI.pickSense(clean(word), clean(ctx ?? ''), senseList(dict).map(s => clean(s.line)), clean(around), getDictSources().aiCulture);
       if (seq === seqRef.current) setDef(d => ({ ...d, pick, aiLoading: false }));
     } catch (e) {
-      if (seq === seqRef.current) setDef(d => ({ ...d, aiLoading: false, aiError: (e as Error).message }));
+      console.error('AI sense pick failed:', e);
+      const message = (e as Error).message;
+      if (seq === seqRef.current) setDef(d => ({ ...d, aiLoading: false, aiError: message === t('ai.noKeyError') ? message : t('definition.explainFailed') }));
     }
   };
   const explain = () => { if (def.word && def.dict) runPick(seqRef.current, def.word, def.context, def.dict, def.around); };

@@ -100,6 +100,11 @@
   padding: 2.5rem 1rem;
 }
 .vocab-recall-overlay { z-index: 80; }
+/* 108 窄屏：右下角悬浮按钮（AI、＋）最高占到离底 8.5rem，弹层内容滚到底要留出这段，不被按钮压住。 */
+@media (max-width: 639px) {
+  .vocab-flash-overlay { padding-bottom: calc(9.5rem + env(safe-area-inset-bottom, 0px)); }
+  .vocab-quiz-summary-panel { margin-bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px)); }
+}
 /* 091 AI 小窗侧栏开着时，闪卡 / 复习遮罩也让出右边，不盖住小窗。 */
 .vocab-flash-overlay { right: var(--ai-dock, 0px); }
 .vocab-flash-inner { width: 100%; max-width: 40rem; min-width: 0; }
@@ -363,4 +368,11 @@ textarea.vocab-q-input { flex-basis: 100%; font-size: 1rem; line-height: 1.55; }
   .vocab-grade-table tr { margin-top: 0.6rem; border: 1px solid var(--line); border-radius: 0.875rem; padding: 0.25rem 0.5rem; }
   .vocab-grade-table td { border-top: 0; padding: 0.25rem 0; }
   .vocab-grade-table td::before { content: attr(data-label) "："; color: var(--mute); font-size: 0.75rem; }
+}
+
+/* 108 手机闪卡（固定满屏布局）：底部留出悬浮按钮的高度，控制行不被压住。 */
+@media (max-width: 639px) {
+  .vocab-flash-m .vocab-flash-inner { padding-bottom: calc(9.5rem + env(safe-area-inset-bottom, 0px)); }
+  /* 考察弹层：内容比屏幕高时让外层按内容撑开（不被 stretch 夹成屏幕高），底部留白才算进可滚动范围。 */
+  .vocab-quiz-m .vocab-quiz-inner { align-self: flex-start; }
 }

@@ -15,6 +15,10 @@ import { connect } from '../../../e2e/cdp.mjs';
 import { openDb, queryRows } from '../../../e2e/db.mjs';
 import { portInUse } from '../../../e2e/proc.mjs';
 
+// 库版本从 schema.rs 读，不写死（升级库版本时这里不用改）。
+const SCHEMA_VERSION = Number(fs.readFileSync('src-tauri/src/vocab/schema.rs', 'utf8').match(/pub const SCHEMA_VERSION: i32 = (\d+);/)?.[1]);
+assert.ok(Number.isInteger(SCHEMA_VERSION), '读不到 schema.rs 里的 SCHEMA_VERSION');
+
 if (await portInUse(DEV_PORT)) {
   console.error(`${DEV_PORT} 端口已被占用（可能有别的开发窗口在跑），先关掉再测。`);
   process.exit(1);
@@ -150,7 +154,7 @@ try {
   assert.equal((await invoke(page, 'vocab_import', { request: importRequest })).reviewWords.added, WORDS.length);
   assert.deepEqual(await invoke(page, 'vocab_definitions_en'), [], '新库没有英英释义');
   const upgraded = await openDb(session);
-  assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 14, '库版本是 14');
+  assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION, `库版本是当前 schema 版本 ${SCHEMA_VERSION}`);
   upgraded.close();
   await page.evaluate(() => localStorage.removeItem('linguaclip_ai_config'));
   await page.reload();

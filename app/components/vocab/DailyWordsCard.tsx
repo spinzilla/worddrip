@@ -8,6 +8,8 @@ import {
   type DailyState, type Decision, type PickRow, type Plan, type UndoItem,
 } from '../../utils/vocab/dailyWords';
 import { watchPlan } from '../../utils/vocab/dailyPlanSync';
+import { logStudy } from '../../utils/studyLog';
+import { onDailyOpen, publishDailyStatus } from '../../utils/todayGoto';
 import { openOnboarding } from '../../utils/vocab/onboarding';
 import { wordpackList, type WordpackEntry } from '../../utils/wordpack';
 import VoiceButton from './VoiceButton';
@@ -40,6 +42,7 @@ export default function DailyWordsCard() {
   const quietUntil = useRef(0);
   const faceRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<{ el: HTMLElement; anims: Animation[] } | null>(null);
+  const rootRef = useRef<HTMLElement>(null);
 
   /** 立刻结束翻面动画：取消、删掉旧面副本，连点也不叠。 */
   const settleFlip = useCallback(() => {
@@ -80,6 +83,13 @@ export default function DailyWordsCard() {
   }, [flipped, settleFlip]);
   // 离开页面时不留副本
   useEffect(() => settleFlip, [settleFlip]);
+  // 108：窄屏滑卡时暂时藏起右下角两个悬浮按钮（样式在 index.css），免得压住「不认识，收下」那一行。
+  useEffect(() => {
+    if (!open) return undefined;
+    const root = document.documentElement;
+    root.setAttribute('data-hide-fabs', '1');
+    return () => root.removeAttribute('data-hide-fabs');
+  }, [open]);
 
   useEffect(() => onPlanChanged(() => setPlan(getPlan())), []);
   useEffect(() => watchPlan(), []);
@@ -121,6 +131,15 @@ export default function DailyWordsCard() {
   const taken = useMemo(() => takenToday(picks, date), [picks, date]);
   const current = remaining[0];
 
+  // 101「今天」卡片：把还剩几个告诉它；它点「去处理」时展开本卡并滚到可见处。
+  const listed = !!daily && !loading && plan.cardOn && plan.packs.length > 0;
+  useEffect(() => { publishDailyStatus({ remaining: listed ? remaining.length : null, total: daily?.entries.length ?? 0 }); }, [listed, remaining.length, daily]);
+  useEffect(() => () => publishDailyStatus({ remaining: null, total: 0 }), []);
+  useEffect(() => onDailyOpen(() => {
+    setOpen(true);
+    window.requestAnimationFrame(() => rootRef.current?.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' }));
+  }), []);
+
   const upsertPick = (rows: PickRow[], row: PickRow | null, key: string) => {
     const rest = rows.filter(item => item.wordKey !== key);
     return row ? [...rest, row] : rest;
@@ -160,6 +179,7 @@ export default function DailyWordsCard() {
         await anim.finished.catch(() => {});
         window.requestAnimationFrame(() => window.requestAnimationFrame(() => anim?.cancel()));
       }
+      logStudy('words');
       setPicks(rows => upsertPick(rows, row, key));
       setUndo(stack => [...stack, { entry, decision, previous, takeId, definitionEnIds }].slice(-20));
       setFlipped(false);
@@ -242,7 +262,7 @@ export default function DailyWordsCard() {
 
   if (plan.packs.length === 0) {
     return (
-      <section className={shell} data-testid="daily-card" aria-label="今日新词">
+      <section ref={rootRef} className={shell} data-testid="daily-card" aria-label="今日新词">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="min-w-0 text-sm text-ink">选个目标，每天送你几个新词</p>
           <button type="button" onClick={gotoDailySettings} data-testid="daily-choose"
@@ -262,7 +282,7 @@ export default function DailyWordsCard() {
   const en = current ? lines(current.en, 2) : [];
 
   return (
-    <section className={shell} data-testid="daily-card" aria-label="今日新词">
+    <section ref={rootRef} className={shell} data-testid="daily-card" aria-label="今日新词">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-ink">今日新词{daily && !loading ? <> · <span data-testid="daily-remaining">还剩 {remaining.length} 个</span></> : null}</h2>

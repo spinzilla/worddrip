@@ -46,15 +46,17 @@ export interface ExampleHandlers {
 /**
  * 读一次全部例句，别处改了（广播）就重读。enabled 为 false 时不读（复习作答中用）。
  */
-export function useMyExamples(enabled = true): { byKey: Map<string, VocabExample[]>; handlers: ExampleHandlers; error: string } {
+export function useMyExamples(enabled = true): { byKey: Map<string, VocabExample[]>; handlers: ExampleHandlers; error: string; loaded: boolean } {
   const [examples, setExamples] = useState<VocabExample[]>([]);
   const [error, setError] = useState('');
+  // 106：第一次读完（成功或失败）才算 loaded，趁热造句据此决定哪些词还没有例句。
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
     const load = () => vocabApi.listExamples()
-      .then(list => { if (alive) { setExamples(list); setError(''); } })
-      .catch(reason => { if (alive) setError(`读取例句失败：${errorText(reason)}`); });
+      .then(list => { if (alive) { setExamples(list); setError(''); setLoaded(true); } })
+      .catch(reason => { if (alive) { setError(`读取例句失败：${errorText(reason)}`); setLoaded(true); } });
     void load();
     const off = onExamplesChanged(() => { void load(); });
     return () => { alive = false; off(); };
@@ -64,7 +66,7 @@ export function useMyExamples(enabled = true): { byKey: Map<string, VocabExample
     onSaved: added => setExamples(list => addExamplesTo(list, added)),
     onDeleted: id => setExamples(list => removeExample(list, id)),
   }), []);
-  return { byKey, handlers, error };
+  return { byKey, handlers, error, loaded };
 }
 
 const SOURCE_CLASS: Record<string, string> = {

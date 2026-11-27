@@ -1,3 +1,4 @@
+import { logStudy } from '../studyLog';
 import type { WritingReviewResult, WritingSceneId, WritingTaskResult, WritingWord } from './model';
 
 export const WRITING_RECORDS_KEY = 'writing.records.v1';
@@ -115,7 +116,9 @@ export function saveWritingTaskResult(id: string, task: WritingTaskResult, optio
 }
 
 export function saveWritingReview(id: string, review: WritingReviewResult, reviewTaskId?: string, options: WritingRecordOptions = {}): WritingItem | undefined {
-  return updateWritingRecord(id, { review, ...(reviewTaskId ? { reviewTaskId } : {}) }, options);
+  const updated = updateWritingRecord(id, { review, ...(reviewTaskId ? { reviewTaskId } : {}) }, options);
+  if (updated && options.storage === undefined) logStudy('write', 1, clock(options)); // 101 学习日记（单测传了假存储时不记）
+  return updated;
 }
 
 export function deleteWritingRecord(id: string, options: WritingRecordOptions = {}): boolean {

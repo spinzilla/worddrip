@@ -133,6 +133,31 @@ try {
 - `nativeTapText(text)`：按界面树文字或 content-desc 精确点击，返回坐标；找不到返回 `false`。
 - `connectPhone({ serial })` 也是可直接 import 的简便函数，返回带 `close()` 的 page。
 
+### 全流程体检脚本（102）
+
+```powershell
+cd app
+node dev/e2e/phone-full.mjs --fresh               # 安装最近一次 build:android 的 APK、清本应用数据、跑完 11 项
+node dev/e2e/phone-full.mjs --no-install --only 4  # 不装包，只跑第 4 项（调试脚本用）
+```
+
+- `--fresh` 会 `pm clear` 清掉手机上本应用的数据（新装状态，首次引导才会出现）；`--build` 先构建；`--apk` 指定包。
+- AI 用本机假模型（`dev/fixtures/phone-full/fake-model.mjs`，按提示词内容分派，一个模型名应付全部任务），脚本自动 `adb reverse`，不用真实 key。要模拟「很慢才回」时脚本里调 `fake.setDelay(毫秒)`。
+- 产物在 `D:\tmp\es-e2e\phone-full-<时间>\`：每张截图成对（WebView 截图 + `-native` 手机原生截图），`result.json` 里 `scopes`（11 项，跑了/跳过+原因+notes）、`findings`（脚本自动判出的疑似问题）、`shots`。退出码 0 = 脚本自己跑完；发现的产品问题不让脚本失败。
+- 脚本只负责「走一遍并留证据」，判断问题要人看截图；问题清单见 `docs/research/真机体检-2026-11-26.md`。
+- 手机版导航只有「词库 / 设置」，写作练习、精听、看剧在手机上没有入口，第 6、8 项会写「跳过+原因」。
+
+### 真点按回归脚本（110）
+
+```powershell
+cd app
+node dev/e2e/phone-regress-110.mjs --no-install   # 用上一次 build:android 装好的包；去掉 --no-install 会先 --fresh 安装
+```
+
+- 用 `adb shell input tap` 真实手指点按（脚本先点两次标定页面坐标→屏幕坐标），逐项验 P1–P5、P7–P9：结果页 AI 按钮能不能点开、作答中点词有没有「加入词库」、结果页有没有「趁热造个句」、复检是不是造句、滑卡和结果页底部有没有被悬浮按钮盖住、真实网络下「查词典预填」、AI 小窗连发 10 次的一次成功率。AI 用假模型，在线词典走真网络。
+- 每项在 `result.json` 的 `checks` 里写「ok + 说明 + 截图名」，P9 的逐次记录在 `p9`；产物目录 `D:\tmp\es-e2e\regress-110-<时间>\`。退出码 0 = 脚本跑完（产品问题不让它失败，看 `checks`）。
+- 结论和截图解读见 `docs/research/真机回归-2026-11-26.md`。
+
 ### 已知坑
 
 - 只给 `adb forward` 使用本应用 `pidof com.englishstudio.app` 对应的 `webview_devtools_remote_<pid>`，不会连到别的应用。正式版没有 `DEBUGGABLE`，不能走 CDP，只能用原生截图和界面树。
@@ -144,6 +169,7 @@ try {
 ## 原理（出问题时看这里）
 
 - 启动：`node_modules/@tauri-apps/cli/tauri.js dev`（`app` 目录，不复制仓库）。环境变量里去掉了 `CFLAGS`，并从注册表补齐 `RUSTUP_HOME` / `CARGO_HOME` / PATH。`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<端口>` 打开调试口，脚本用 Chrome DevTools Protocol 连。
+- 不弹黑框（2026-11-26）：库方式 `start()` 在 Windows 上**不用** detached，`tauri dev` 和它起的 rustc、cargo、`npm run dev` 等共用调用者的隐藏控制台。以前 detached（DETACHED_PROCESS）让 tauri dev 没有控制台，每个子进程都新开一个可见窗口。代价：调用脚本退出时整棵进程树会被连带结束，所以测试脚本照旧在结束前 `stop()`。命令行 `launch.mjs start/restart` 要在脚本退出后继续跑，仍用 detached，会闪几下窗口。
 - 停止：只结束 `run.json` 里记录的根进程及其后代（按「PID + 创建时间」确认，PID 被复用也不会误杀），再加命令行里带着本次 `webview` 目录的残留 WebView2 进程；结束后确认进程和端口都释放了。
 - 窗口默认隐藏（2026-11-10 起）：launch.mjs 生成 `<运行目录>	auri-e2e-window.json`，用 `tauri dev --config` 把窗口设成 `visible: false`、`focus: false`、`skipTaskbar: true`，并给 WebView2 加 `--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding`，验收时不再弹窗打扰用户。截图、点击、窄屏、重启、文件对话框实测都正常（lookup、recall、grading、definition 四个脚本）。文件选择框仍会在屏幕上闪一下。想亲眼看窗口：设 `ES_E2E_SHOW_WINDOW=1`。Tauri 会忽略屏幕外的 x/y，所以不用「挪到屏幕外」的办法。
 - 认进程：子进程必须比父进程晚创建才算（Windows 的父 PID 会被复用，曾把 csrss、wininit 误认成测试进程）；结束前再排除比根进程早创建的进程和系统核心进程。单测：`node test-e2e-proc.mjs`。

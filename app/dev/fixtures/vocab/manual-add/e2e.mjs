@@ -369,16 +369,50 @@ try {
   await page.waitUntil('关闭背景词条详情', '!document.querySelector("[data-definition-popup]")');
   await page.click('[data-testid=due-recall-start]');
   await page.waitFor('[data-testid=recall-screen]');
+  // 104：作答中，非答案词有「加入词库」；答案词本身不弹卡，题面里答案词仍打码。
+  // 答案词从题目的 data-word（「词@期号」）里取，取不到或不在到期词里就直接失败。
+  const answerWord = await page.evaluate(() => (document.querySelector('[data-testid=recall-question]')?.dataset.word ?? '').split('@')[0]);
+  assert.ok(words.includes(answerWord), `答案词应是到期词之一，实际：${answerWord}`);
+  const meaningNow = await page.evaluate(() => document.querySelector('[data-testid=recall-meaning]').innerText);
+  assert.doesNotMatch(meaningNow, new RegExp(`\\b${answerWord}\\b`, 'i'), `题面不能露出答案词 ${answerWord}`);
+  // 点非答案词 problem：卡上有「加入词库」，等查词结果回来后按钮可点。
   await clickWord(page, '[data-testid=recall-question] [data-testid=recall-meaning]', 'problem');
-  assert.equal(await page.evaluate(() => !!document.querySelector('[data-definition-popup] [data-testid=lookup-vocab]')), false, '作答中查词卡没有「加入词库」');
-  assert.doesNotMatch(await popupText(page), /加入词库|已在词库/);
-  await shot(page, '12-recall-answering-no-add-1280.png');
+  await page.waitFor('[data-definition-popup] [data-testid=lookup-add-vocab]');
+  await page.waitUntil('查词释义出来，加入按钮可点', `!document.querySelector('[data-definition-popup] [data-testid=lookup-add-vocab]')?.disabled`);
+  assert.equal(await page.evaluate(() => !!document.querySelector('[data-definition-popup] [data-testid=lookup-add-vocab]')), true, '作答中非答案词的查词卡有「加入词库」');
+  assert.doesNotMatch(await popupText(page), /已在词库/);
+  await shot(page, '12-recall-answering-add-1280.png');
   await pressEscape(page);
   await page.waitUntil('查词卡关闭', `!document.querySelector('[data-definition-popup]')`);
+  // 答案词位置（题面里打码后的 ___）：点了不弹卡。题面没有答案词原文时这一步记为不适用。
+  const maskedInMeaning = meaningNow.includes('___');
+  if (maskedInMeaning) {
+    const point = await page.evaluate(() => {
+      const root = document.querySelector('[data-testid=recall-question] [data-testid=recall-meaning]');
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const at = node.data.indexOf('___');
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + 3);
+        const r = range.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }
+      return null;
+    });
+    assert.ok(point, '题面里应能找到打码位置');
+    await page.mouseClick(point.x, point.y);
+    await pause(600);
+    assert.equal(await page.evaluate(() => !!document.querySelector('[data-definition-popup]')), false, '点答案词（打码位置）不应弹查词卡');
+  }
   await pressEscape(page);
   await page.waitUntil('退出复习', `!document.querySelector('[data-testid=recall]')`);
   evidence.checks.recallAnswering = {
-    addButton: false,
+    answerWord,
+    maskedInMeaning,
+    addButton: true,
     backgroundDetailInert: true,
     backgroundFocusBlocked: !backgroundFocus,
     tabPressesOutsideBackground: 8,

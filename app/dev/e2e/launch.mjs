@@ -130,7 +130,8 @@ async function pageReady(port) {
 }
 
 // 启动。runDir 给了且已存在 => 沿用里面的数据（重启用）。返回会话对象。
-export async function start({ port = 9337, runId, runDir, timeoutMs = Number(process.env.ES_E2E_TIMEOUT_MS) || 20 * 60 * 1000 } = {}) {
+// keepAfterExit：只有命令行 `launch.mjs start` 要在本脚本退出后让应用继续跑，才用 detached。
+export async function start({ port = 9337, runId, runDir, timeoutMs = Number(process.env.ES_E2E_TIMEOUT_MS) || 20 * 60 * 1000, keepAfterExit = false } = {}) {
   runDir = runDir || path.join(E2E_ROOT, runId || new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14) + '-' + process.pid);
   const p = runPaths(runDir);
   for (const dir of [p.localappdata, p.appdata, p.webview, p.logs, p.out, p.tmp]) fs.mkdirSync(dir, { recursive: true });
@@ -149,14 +150,20 @@ export async function start({ port = 9337, runId, runDir, timeoutMs = Number(pro
   const devArgs = ['--config', hiddenWindowConfig(p)];
   // 077：ES_E2E_EXTRA_CONFIG 指向一个 tauri 配置覆盖文件（例如把更新清单地址指到本机）；没设时和以前一样。
   if (process.env.ES_E2E_EXTRA_CONFIG) devArgs.push('--config', process.env.ES_E2E_EXTRA_CONFIG);
+  // 2026-11-26 弹窗修复：Windows 上 detached = DETACHED_PROCESS，tauri dev 没有控制台，
+  // 它再起的 rustc、cargo、npm run dev、powershell 每个都会新开一个可见窗口（默认终端是 Windows Terminal 时尤其明显）。
+  // 不 detached 时 tauri dev 和全部子孙共用本脚本的（隐藏）控制台，一个窗口都不弹；
+  // 代价是本脚本退出时 Node 会连带结束整棵进程树——测试脚本本来就会在结束前 stop()，正好不留残留。
+  // 命令行 `start` 要在脚本退出后继续跑，只能保留 detached（会有几下闪窗）。
+  const detached = keepAfterExit || process.platform !== 'win32';
   const child = spawn(process.execPath, [tauriJs, 'dev', ...devArgs], {
     cwd: APP_DIR,
     env: buildEnv(p, port),
     stdio: ['ignore', fd, fd],
     windowsHide: true,
-    detached: true,
+    detached,
   });
-  child.unref();
+  if (detached) child.unref();
   const rootEntry = { pid: child.pid, ctime: null };
   log(`已启动 tauri dev（根进程 PID ${child.pid}），运行目录：${runDir}${SHOW_WINDOW ? '' : '；窗口隐藏、不抢焦点（要看窗口设 ES_E2E_SHOW_WINDOW=1）'}`);
   log(`日志：${logFile}；首次编译可能要几分钟`);
@@ -276,10 +283,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   };
   try {
     if (cmd === 'start') {
-      const s = await start({ port: flag('--port') ? Number(flag('--port')) : undefined, runId: flag('--run-id') });
+      const s = await start({ port: flag('--port') ? Number(flag('--port')) : undefined, runId: flag('--run-id'), keepAfterExit: true });
       console.log(s.runDir);
     } else if (cmd === 'stop') await stop(rest[0]);
-    else if (cmd === 'restart') console.log((await restart(rest[0])).runDir);
+    else if (cmd === 'restart') console.log((await restart(rest[0], { keepAfterExit: true })).runDir);
     else if (cmd === 'status') {
       const s = session(rest[0]);
       console.log(JSON.stringify({ ...s, pids: s.pids() }, null, 2));

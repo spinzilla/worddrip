@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IS_MOBILE } from '../../utils/platform';
 import { ArrowRight, BookmarkPlus, Check, ChevronDown, ChevronUp, CircleHelp, Flag, Loader2, NotebookPen, RotateCcw, Undo2, X } from 'lucide-react';
 import { vocabApi } from '../../utils/vocab/api';
@@ -15,8 +15,13 @@ import type { ReviewSubmitResult, VocabNote } from '../../utils/vocab/types';
 import Lookable from '../Lookable';
 import NotesSection from './NotesSection';
 import ExamplesSection, { useMyExamples } from './ExamplesSection';
+import HotPractice from './HotPractice';
 import { exampleKey, notifyExamplesChanged, reviewExampleSentence, sensesFrom } from '../../utils/vocab/examples';
+import { recheckGradeFailed, recheckSaveChoices } from '../../utils/vocab/recheck';
+import type { RecheckOutcome } from '../../utils/vocab/recheck';
 import { lockAiPanel, unlockAiPanel } from '../../utils/aiTasks';
+import { useAiPanelState } from '../ai/panelState';
+import { logStudy } from '../../utils/studyLog';
 import './vocab.css';
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -54,6 +59,8 @@ interface RecheckState {
   grading: boolean;
   message: string;
   error: string;
+  /** 107：回退成填空时的原因（造句题没出成）；造句题为空串。 */
+  note: string;
 }
 
 interface Props {
@@ -66,7 +73,7 @@ interface Props {
   /** 首轮作答前每个词的状态，用来显示「L3 → L1」。 */
   before: Readonly<Record<string, { status: string; due: string }>>;
   /** 为答错的词换一个新语境的题；失败返回中文原因。 */
-  makeRecheck: (wordId: string, usedSurface: string) => Promise<RecallQuestion | string>;
+  makeRecheck: (wordId: string, usedSurface: string) => Promise<RecheckOutcome>;
   /** 首轮题判完或被标错后删掉待做缓存；复检题不走这里。 */
   onQuestionConsumed?: (wordId: string) => void;
   onExit: () => void;
@@ -99,7 +106,7 @@ const primary = 'press inline-flex items-center justify-center gap-1.5 rounded-f
  * 题面（036 改版）：英文释义是主角（衬线大字），语境句单独一块、空格高亮；中文提示默认折叠。
  * 首轮和复检共用。number 是题号圆标；reveal 后空格里填上答案。
  */
-function QuestionFace({ question, label, number, reveal }: { question: RecallQuestion; label: string; number?: number; reveal: boolean }) {
+function QuestionFace({ question, label, number, reveal, chineseOpen = false }: { question: RecallQuestion; label: string; number?: number; reveal: boolean; chineseOpen?: boolean }) {
   const answer = question.answers[0] ?? question.target;
   return (
     <>
@@ -138,8 +145,8 @@ function QuestionFace({ question, label, number, reveal }: { question: RecallQue
         </p>
       )}
       {question.chinese && (
-        <details className="vocab-q-chinese">
-          <summary>看中文提示</summary>
+        <details className="vocab-q-chinese" open={chineseOpen || undefined}>
+          <summary>{chineseOpen ? '中文意思' : '看中文提示'}</summary>
           <p className="vocab-wrap mt-1 text-ink" data-testid="recall-chinese">{question.chinese}</p>
         </details>
       )}
@@ -268,6 +275,9 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
   const [notesOpen, setNotesOpen] = useState<Record<number, boolean>>({});
   const notePanelRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const inputRefs = useRef<(HTMLInputElement | HTMLTextAreaElement | null)[]>([]);
+  const recheckCardRefs = useRef<Record<number, HTMLElement | null>>({});
+  const recheckInputRefs = useRef<Record<number, HTMLInputElement | HTMLTextAreaElement | null>>({});
+  const previousRecheckPhases = useRef<Record<number, RecheckState['phase']>>({});
   const submitRef = useRef<HTMLButtonElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const onExitRef = useRef(onExit);
@@ -275,6 +285,7 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
   const aliveRef = useRef(true);
   useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);
   // 复习遮罩打开期间，让其周围的页面分支 inert：Tab 和 focus 都不能摸到背景详情。
+  // 带 data-keep-live 的是全局浮层（AI 小窗等），遮罩里也要能点，所以跳过、不设 inert。
   useEffect(() => {
     const modal = modalRef.current;
     if (!modal) return;
@@ -285,6 +296,7 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
       const parent = branch.parentElement;
       for (const sibling of Array.from(parent.children)) {
         if (sibling === branch || !(sibling instanceof HTMLElement)) continue;
+        if (sibling.hasAttribute('data-keep-live')) continue;
         changed.push({ element: sibling, wasInert: sibling.inert });
         sibling.inert = true;
       }
@@ -297,6 +309,26 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
       if (previousFocus?.isConnected && !previousFocus.closest('[inert]')) previousFocus.focus({ preventScroll: true });
     };
   }, []);
+  // AI 小窗的焦点（091 / 103）。小窗显示与否以页面里有没有小窗面板为准，只在「显示 ↔ 收起」切换的那一刻处理：
+  // - 从收起到打开：焦点在 body 时（比如键盘按的按钮被收掉了），把焦点交给小窗里的第一个控件；不交给遮罩。
+  // - 从打开到收起 / 关掉：焦点在 body 时（小窗里的焦点元素被移除了），把焦点还给遮罩。
+  // 恢复放在 layout effect 里，提交完成后同步执行，不用 setTimeout。
+  const aiPanel = useAiPanelState();
+  const aiShown = useRef<boolean | null>(null);
+  useLayoutEffect(() => {
+    const modal = modalRef.current;
+    const panel = document.querySelector<HTMLElement>('[data-testid=ai-panel]');
+    const shown = !!panel;
+    const before = aiShown.current;
+    aiShown.current = shown;
+    if (before === null || before === shown || !modal?.isConnected) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    if (shown) {
+      panel?.querySelector<HTMLElement>('button:not([disabled]), textarea, input, [tabindex]:not([tabindex="-1"])')?.focus({ preventScroll: true });
+    } else {
+      modal.focus({ preventScroll: true });
+    }
+  }, [aiPanel.open, aiPanel.collapsed]);
   useEffect(() => {
     vocabApi.listNotes()
       .then(list => { if (aliveRef.current) setNotes(list); })
@@ -329,6 +361,7 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
    */
   const myExamples = useMyExamples(finished);
   const [exampleSaves, setExampleSaves] = useState<Record<number, { busy: boolean; error: string }>>({});
+  const [recheckSaves, setRecheckSaves] = useState<Record<string, { busy: boolean; done: boolean; error: string }>>({});
   const saveAnswerAsExample = async (index: number, sentence: string) => {
     if (exampleSaves[index]?.busy) return;
     setExampleSaves(state => ({ ...state, [index]: { busy: true, error: '' } }));
@@ -422,6 +455,7 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
         patch(index, { saving: true, error: '' });
         try {
           result = await vocabApi.submitReview(request);
+          logStudy('review');
           patch(index, { result, saving: false });
         } catch (reason) {
           patch(index, { saving: false, error: `保存失败：${errorText(reason)}` });
@@ -720,15 +754,30 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
 
   const startRecheck = async (index: number) => {
     const question = questions[index];
-    patchRecheck(index, { phase: 'preparing', question: null, written: '', grade: null, correct: null, grading: false, message: '', error: '' });
-    let outcome: RecallQuestion | string;
+    patchRecheck(index, { phase: 'preparing', question: null, written: '', grade: null, correct: null, grading: false, message: '', error: '', note: '' });
+    let outcome: RecheckOutcome;
     try {
       outcome = await makeRecheck(question.wordId, surfaceOf(question));
     } catch (reason) {
       outcome = `准备复检题失败：${errorText(reason)}`;
     }
     if (typeof outcome === 'string') patchRecheck(index, { phase: 'unavailable', message: outcome });
-    else patchRecheck(index, { phase: 'answer', question: outcome });
+    else patchRecheck(index, { phase: 'answer', question: outcome.question, note: outcome.note });
+  };
+
+  /** 107 复检造句：把句子存进「我的例句」（原句来源「自己写」，改后的来源「AI改过」）。 */
+  const saveRecheckSentence = async (index: number, which: 'original' | 'fixed', sentence: string) => {
+    const key = `${index}:${which}`;
+    if (recheckSaves[key]?.busy || recheckSaves[key]?.done) return;
+    setRecheckSaves(state => ({ ...state, [key]: { busy: true, done: false, error: '' } }));
+    try {
+      const saved = await vocabApi.addExamples({ word: questions[index].target, items: [{ sentence, source: which === 'original' ? '自己写' : 'AI改过' }] });
+      myExamples.handlers.onSaved(saved);
+      notifyExamplesChanged();
+      if (aliveRef.current) setRecheckSaves(state => ({ ...state, [key]: { busy: false, done: true, error: '' } }));
+    } catch (reason) {
+      if (aliveRef.current) setRecheckSaves(state => ({ ...state, [key]: { busy: false, done: false, error: `保存失败：${errorText(reason)}` } }));
+    }
   };
 
   const logRecheck = async (index: number, correct: boolean, grade: Grade | null): Promise<boolean> => {
@@ -752,6 +801,11 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
     if (!state?.question || state.grading) return;
     patchRecheck(index, { grading: true, error: '' });
     const outcome = await evaluateAnswer(state.question, state.written, { modelOn });
+    // 107：造句复检 AI 判分没成功时不能算错，也不退回自评：留在作答状态，提示重试。
+    if (recheckGradeFailed(state.question, modelOn, outcome.grade)) {
+      patchRecheck(index, { grading: false, grade: null, error: `AI 判分没成功（${outcome.grade.reason.replace(/^模型判分失败（|），改为对照答案自评。$/gu, '')}），这题没有算错。点「提交复检」再试一次。` });
+      return;
+    }
     patchRecheck(index, { grading: false, grade: outcome.grade });
     if (outcome.correct !== null) await logRecheck(index, outcome.correct, outcome.grade);
     else patchRecheck(index, { phase: 'judged', correct: null });
@@ -774,10 +828,16 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
     const recheckQuestion = state.question;
     const tone = state.phase !== 'judged' ? 'writing' : state.correct === true ? 'correct' : state.correct === false ? 'wrong' : 'pending';
     return (
-      <article key={`recheck-${question.wordId}`} className="vocab-q vocab-q-recheck" data-tone={tone} data-testid="recheck-card" data-phase={state.phase}>
+      <article ref={element => { recheckCardRefs.current[index] = element; }} key={`recheck-${question.wordId}`} className="vocab-q vocab-q-recheck" data-tone={tone} data-testid="recheck-card" data-phase={state.phase}>
         <div className="vocab-q-span">
           <div className="text-base font-semibold text-ink">复检：{question.target}</div>
-          <p className="mt-1 text-xs text-mute">换一个新语境再答一次。复检只记日志，不改状态、不升级，也不抵消首轮答错。</p>
+          <p className="mt-1 text-xs text-mute">
+            {recheckQuestion?.format === 'compose' ? '这次用这个词造一句话。' : '换一个新语境再答一次。'}
+            复检只记日志，不改状态、不升级，也不抵消首轮答错。
+          </p>
+          {state.note && (state.phase === 'answer' || state.phase === 'judged') && (
+            <p className="vocab-wrap mt-3 rounded-xl border border-clay/30 bg-clay-soft p-3 text-sm text-ink" data-testid="recheck-fallback-note">{state.note}</p>
+          )}
           {state.phase === 'preparing' && (
             <p className="mt-3 inline-flex items-center gap-2 text-sm text-mute"><Loader2 size={14} className="animate-spin" />正在准备新语境的题…</p>
           )}
@@ -791,13 +851,21 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
             onSubmit={event => { event.preventDefault(); if (state.phase === 'answer') void judgeRecheck(index); }}
           >
             <div className="vocab-q-prompt">
-              <QuestionFace question={recheckQuestion} label="新语境" reveal={state.phase === 'judged' && state.correct !== null} />
+              <QuestionFace
+                question={recheckQuestion}
+                label={recheckQuestion.format === 'compose' ? '新场景' : '新语境'}
+                reveal={state.phase === 'judged' && state.correct !== null}
+                chineseOpen={recheckQuestion.format === 'compose'}
+              />
             </div>
             <div className="vocab-q-answer">
               <HintLine question={recheckQuestion} />
               <div className="vocab-q-input-row">
                 {recheckQuestion.selfCheck ? (
                   <textarea
+                    ref={element => { recheckInputRefs.current[index] = element; }}
+                    inputMode={IS_MOBILE ? 'none' : undefined}
+                    onPointerDown={event => { if (IS_MOBILE) event.currentTarget.inputMode = 'text'; }}
                     value={state.written}
                     onChange={event => patchRecheck(index, { written: event.target.value })}
                     readOnly={state.phase !== 'answer'}
@@ -805,11 +873,15 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
                     spellCheck={false}
                     autoComplete="off"
                     aria-label="复检答案"
+                    placeholder={placeholderFor(recheckQuestion, modelOn, false)}
                     className="vocab-q-input vocab-wrap resize-y"
                     data-testid="recheck-input"
                   />
                 ) : (
                   <input
+                    ref={element => { recheckInputRefs.current[index] = element; }}
+                    inputMode={IS_MOBILE ? 'none' : undefined}
+                    onPointerDown={event => { if (IS_MOBILE) event.currentTarget.inputMode = 'text'; }}
                     type="text"
                     value={state.written}
                     onChange={event => patchRecheck(index, { written: event.target.value })}
@@ -854,6 +926,34 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
                       )}
                     </>
                   )}
+                  {recheckQuestion.format === 'compose' && state.correct !== null && state.grade.kind !== 'forgot' && (() => {
+                    const choices = recheckSaveChoices(state.written, state.correct, state.grade.model?.grammarFix);
+                    const buttons: { which: 'original' | 'fixed'; sentence: string; label: string }[] = [];
+                    if (choices.original) buttons.push({ which: 'original', sentence: choices.original, label: '存我写的这句' });
+                    if (choices.fixed) buttons.push({ which: 'fixed', sentence: choices.fixed, label: '存改后的句子' });
+                    if (buttons.length === 0) return null;
+                    return (
+                      <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="recheck-save-examples">
+                        {buttons.map(({ which, sentence, label }) => {
+                          const save = recheckSaves[`${index}:${which}`];
+                          return (
+                            <button
+                              key={which}
+                              type="button"
+                              className={btn}
+                              disabled={save?.busy || save?.done}
+                              onClick={() => void saveRecheckSentence(index, which, sentence)}
+                              data-testid={`recheck-save-${which}`}
+                            >
+                              <BookmarkPlus size={16} />{save?.done ? '已存进我的例句' : save?.busy ? '正在保存…' : `${label}（存进我的例句）`}
+                            </button>
+                          );
+                        })}
+                        {(['original', 'fixed'] as const).map(which => recheckSaves[`${index}:${which}`]?.error
+                          ? <span key={which} role="alert" className="text-xs text-danger">{recheckSaves[`${index}:${which}`].error}</span> : null)}
+                      </div>
+                    );
+                  })()}
                   {state.correct !== null && <p className="mt-2 text-xs text-mute" data-testid="recheck-logged">复检结果已记入日志（{state.correct ? '答对' : '答错'}），状态没有变化。</p>}
                 </div>
               )}
@@ -894,6 +994,23 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
   };
 
   const rechecksOpen = Object.keys(rechecks).map(Number).sort((a, b) => a - b);
+  // 新题准备好后自动滚到题卡，并聚焦输入框，让用户不用再找题或点输入框。
+  useLayoutEffect(() => {
+    const phases: Record<number, RecheckState['phase']> = {};
+    for (const index of rechecksOpen) {
+      const state = rechecks[index];
+      if (!state) continue;
+      phases[index] = state.phase;
+      if (state.phase !== 'answer' || previousRecheckPhases.current[index] === 'answer') continue;
+      recheckCardRefs.current[index]?.scrollIntoView({
+        block: 'start',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      });
+      recheckInputRefs.current[index]?.focus({ preventScroll: true });
+    }
+    previousRecheckPhases.current = phases;
+  }, [rechecks, rechecksOpen]);
+
   // 作答时才遮答案；提交后（包括首轮结果页）恢复正常查词。复检作答仍单独遮住复检目标。
   const lookupTargets = [
     ...(phase === 'write' ? current.flatMap(index => {
@@ -902,15 +1019,19 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
     }) : []),
     ...rechecksOpen.flatMap(index => {
       const state = rechecks[index];
-      return state?.phase === 'answer' && state.question ? [state.question.target, ...state.question.answers] : [];
+      // 造句题本来就把目标词放在题面上，目标词不是隐藏答案，可以像首轮题面一样点词查词。
+      // 其他复检题仍遮住答案词，避免查词卡泄题。
+      return state?.phase === 'answer' && state.question && state.question.format !== 'compose'
+        ? [state.question.target, ...state.question.answers]
+        : [];
     }),
   ];
 
   const title = firstTest ? '新词首考' : '到期复习';
   const hasTasks = questions.some(question => question.task !== null);
 
-  // 042：作答中（phase === 'write' 或复检作答中）不给「加入词库」；判完分才给，来源记首考/复习。
-  const addSource = phase === 'write' || lookupTargets.length > 0 ? undefined : firstTest ? '首考' : '复习';
+  // 042/104：作答中也给「加入词库」（答案词本身点不开，释义里的答案词已打码）；来源记首考/复习。
+  const addSource = firstTest ? '首考' : '复习';
 
   return (
     <Lookable targets={lookupTargets} zIndex={90} addSource={addSource}>
@@ -942,7 +1063,7 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
             )}
           </section>
         ) : finished ? (
-          <section className="vocab-quiz-panel mt-6" data-testid="recall-summary">
+          <section className="vocab-quiz-panel vocab-quiz-summary-panel mt-6" data-testid="recall-summary">
             <h2 className="vocab-quiz-summary-title">{questions.length === 0 ? '这一轮出不了题' : firstTest ? '本轮首考完成' : '本轮复习完成'}</h2>
             <div className="vocab-quiz-stats mt-4">
               <div className="vocab-quiz-stat" data-tone="correct"><div className="vocab-quiz-stat-num text-success" data-testid="recall-correct-count">{correctCount}</div><div className="vocab-quiz-stat-label">答对</div></div>
@@ -961,6 +1082,23 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
               </p>
             )}
             {notices}
+
+            {/* 106 趁热造个句：统计下面直接出现，不用点开；答错 / 忘记的词排前面。复检作答中的词先藏起来（防泄题）。 */}
+            {resultRows.length > 0 && (
+              <HotPractice
+                words={[...resultRows]
+                  .sort((a, b) => Number(b.state.correct === false) - Number(a.state.correct === false))
+                  .map(({ question }) => ({ wordId: question.wordId, word: question.target, pos: question.pos, meaning: question.meaning, chinese: question.chinese }))}
+                hiddenIds={new Set(resultRows.filter(entry => {
+                  const recheck = rechecks[entry.index];
+                  return !!recheck && (recheck.phase === 'preparing' || recheck.phase === 'answer');
+                }).map(entry => entry.question.wordId))}
+                modelOn={modelOn}
+                examplesByKey={myExamples.byKey}
+                examplesLoaded={myExamples.loaded}
+                handlers={myExamples.handlers}
+              />
+            )}
 
             {round.skipped.length > 0 && (
               <div className="mt-6">

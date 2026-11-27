@@ -176,6 +176,7 @@ pub fn run() {
       vocab::commands::vocab_review_submit,
       vocab::commands::vocab_review_event,
       vocab::commands::vocab_review_flagged,
+      vocab::commands::vocab_review_days,
       vocab::commands::vocab_review_metadata_update,
       vocab::commands::vocab_inbox_confirm,
       vocab::commands::vocab_manual_add,

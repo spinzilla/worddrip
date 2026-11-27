@@ -113,7 +113,8 @@ try {
   page = await connect({ port: session.port });
   await page.waitReady();
   const migrated = readMigratedRows(session);
-  assert.equal(migrated.version, 15);
+  // 迁移链现在一直走到 v16（100 卡加的听力原句列）；这里只关心 v15 迁移确实跑过，所以认 16。
+  assert.equal(migrated.version, 16);
   assert.deepEqual([migrated.old.status, migrated.old.level], ['L5', 5]);
   assert.ok(migrated.old.due >= plusDays(7) && migrated.old.due <= plusDays(66), `旧词到期日未摊入 7–66 天：${migrated.old.due}`);
   assert.match(migrated.old.note, /已掌握转入保温复习/);

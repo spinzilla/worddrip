@@ -384,6 +384,31 @@ pub fn flagged_at(db_path: &Path) -> Result<Vec<FlaggedSurface>, String> {
     Ok(rows)
 }
 
+/// 某一天的复习记录条数（学习打卡用）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewDay {
+    pub date: String,
+    pub count: i64,
+}
+
+/// 按天统计 review_log（只读）；库文件不存在时返回空，不建库。只给最近 `limit` 天。
+pub fn days_at(db_path: &Path, limit: i64) -> Result<Vec<ReviewDay>, String> {
+    if !db_path.exists() {
+        return Ok(Vec::new());
+    }
+    let conn = schema::open(db_path).map_err(|error| error.to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT review_date, COUNT(*) FROM review_log GROUP BY review_date ORDER BY review_date DESC LIMIT ?1")
+        .map_err(|error| error.to_string())?;
+    let rows = stmt
+        .query_map([limit.clamp(1, 1000)], |row| Ok(ReviewDay { date: row.get(0)?, count: row.get(1)? }))
+        .map_err(|error| error.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|error| error.to_string())?;
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -900,6 +925,28 @@ mod tests {
         assert!(event(&mut conn, "rv:gone", EventKind::Recheck, true, &"长".repeat(2001)).is_err());
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM review_event", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn days_at_counts_review_log_per_day_and_never_creates_db() {
+        let dir = TestDir::new();
+        let db = dir.0.join("days.db");
+        assert!(days_at(&db, 400).unwrap().is_empty());
+        assert!(!db.exists(), "没有库文件不建库");
+        let conn = schema::open(&db).unwrap();
+        add_word(&conn, "rv:d", "L1", Some(1), "2026-11-09", "备注", 0);
+        for date in ["2026-11-08", "2026-11-09", "2026-11-09"] {
+            conn.execute(
+                "INSERT INTO review_log (word_id, review_date, kind, correct, before_status, after_status, before_due, after_due, created_at) VALUES ('rv:d', ?1, 'recall', 1, 'L1', 'L2', '', '', 'x')",
+                [date],
+            ).unwrap();
+        }
+        drop(conn);
+        assert_eq!(
+            days_at(&db, 400).unwrap(),
+            vec![ReviewDay { date: "2026-11-09".into(), count: 2 }, ReviewDay { date: "2026-11-08".into(), count: 1 }]
+        );
+        assert_eq!(days_at(&db, 1).unwrap().len(), 1);
     }
 
     #[test]

@@ -30,6 +30,7 @@ import { hasKana, jaReady, useJaVersion } from '../utils/japanese';
 import { settleSplits } from '../utils/jaSegments';
 import { loadWords, playSpan, useTimedWords } from '../utils/wordTimes';
 import { locateWord, type WordSpot } from '../utils/wordAudio';
+import { logStudy } from '../utils/studyLog';
 
 // A review round: one card at a time over the whole window (clip on top, a white
 // sheet below, like the practice page). A sentence card is dictated, a word card is
@@ -233,6 +234,7 @@ const ReviewSession: React.FC<{ cards: ReviewCard[]; onClose: () => void; onFini
     if (!card || !at) return;
     const videoPath = relinked.current.get(card.videoId) ?? card.videoPath;
     writes.current.push(recordOutcome({ ...card, videoPath }, g, at).catch(console.error));
+    logStudy('review');
     if (!isWord && !repeats.current.has(card.id)) countLine();
     if (g === Rating.Again) {
       repeats.current.add(card.id);

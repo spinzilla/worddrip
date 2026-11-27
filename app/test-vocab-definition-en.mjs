@@ -84,27 +84,28 @@ const entry = (senses, source = 'cambridgeEn') => ({ word: 'w', phonetic: '', so
 
 // ---- 在线来源：有道优先，失败/查不到逐个换，全部失败才算查不到 ----
 {
-  assert.deepEqual(d.onlineSourceOrder('cambridgeEn'), ['youdao', 'cambridgeEn', 'wiktionary']);
-  assert.deepEqual(d.onlineSourceOrder('wiktionary'), ['youdao', 'wiktionary', 'cambridgeEn']);
+  assert.deepEqual(d.onlineSourceOrder('cambridgeEn'), ['cambridgeEn', 'wiktionary', 'youdao']);
+  assert.deepEqual(d.onlineSourceOrder('wiktionary'), ['wiktionary', 'cambridgeEn', 'youdao']);
   const calls = [];
   let waits = 0;
   const hit = await d.findOnlineDefinition('agenda', 'cambridgeEn', async source => {
     calls.push(source);
-    if (source === 'youdao') throw new Error('youdao down');
-    if (source === 'cambridgeEn') return [entry([['n.', 'a plan']])];
-    return null;
+    if (source === 'cambridgeEn') throw new Error('cambridge down');
+    if (source === 'wiktionary') return null;
+    return [entry([['n.', 'a plan']])];
   }, async () => { waits += 1; });
-  assert.deepEqual(calls, ['youdao', 'cambridgeEn'], '有道报错后换剑桥，不再请求第三个');
-  assert.equal(waits, 2, '每次真实请求前都限速');
-  assert.equal(hit.source, 'dict:cambridge');
+  assert.deepEqual(calls, ['cambridgeEn', 'wiktionary', 'youdao'], '英英来源先查，有道作为兜底');
+  assert.equal(waits, 3, '每次真实请求前都限速');
+  assert.equal(hit.source, 'dict:youdao');
   const missingCalls = [];
   const missing = await d.findOnlineDefinition('zzz', 'wiktionary', async source => {
     missingCalls.push(source);
-    if (source === 'youdao') return [];
-    throw new Error('offline');
+    if (source === 'wiktionary') throw new Error('offline');
+    if (source === 'cambridgeEn') return [];
+    return [];
   }, async () => {});
   assert.equal(missing, null);
-  assert.deepEqual(missingCalls, ['youdao', 'wiktionary', 'cambridgeEn']);
+  assert.deepEqual(missingCalls, ['wiktionary', 'cambridgeEn', 'youdao']);
 }
 
 // ---- 一键补全 ----
@@ -140,7 +141,7 @@ const makeDeps = (have = new Set()) => {
   assert.equal(s.missing, 4);
   assert.ok(!h.queried.includes('word0') && !h.queried.includes('word1'), '跳过的词不去查词典');
   assert.deepEqual(s.bySource, { 'dict:wiktionary': 14 });
-  assert.equal(d.jobReport(s), '补了 14 个（Wiktionary 14），查不到 4 个');
+  assert.equal(d.jobReport(s), '补了 14 个（Wiktionary 14），查不到 4 个（词典没有释义 4 个）');
   assert.ok(seen.includes(9), '进度逐步推进');
   assert.ok(h.saved.every(([, source]) => source === 'dict:wiktionary'));
   job.dismiss();

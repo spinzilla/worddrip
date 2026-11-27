@@ -87,6 +87,11 @@ export const vocabApi = {
     return invoke<FlaggedSurface[]>('vocab_review_flagged');
   },
 
+  /** 学习打卡：review_log 按天的条数（会同步，另一台设备上的复习也在里面）。 */
+  reviewDays(limit = 400): Promise<{ date: string; count: number }[]> {
+    return invoke<{ date: string; count: number }[]>('vocab_review_days', { limit });
+  },
+
   updateReviewMetadata(request: ReviewMetadataRequest): Promise<ReviewMetadataResult> {
     return invoke<ReviewMetadataResult>('vocab_review_metadata_update', { request });
   },

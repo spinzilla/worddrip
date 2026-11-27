@@ -11,8 +11,10 @@ import {
   seedCount,
   seedIssueOptions,
 } from '../../utils/vocab/firstTest';
-import { prepareRecallRound, surfaceKey, surfaceOf } from '../../utils/vocab/recall';
-import type { RecallQuestion, RecallRound } from '../../utils/vocab/recall';
+import { surfaceKey, surfaceOf } from '../../utils/vocab/recall';
+import type { RecallRound } from '../../utils/vocab/recall';
+import { prepareRecheck } from '../../utils/vocab/recheck';
+import type { RecheckOutcome } from '../../utils/vocab/recheck';
 import { consumePendingRecallQuestion, prepareCachedRecallRound } from '../../utils/vocab/recallCache';
 import { hasQuestionModel, requestModelQuestions, requestUsageTasks, usageMixEnabled } from '../../utils/vocab/recallModel';
 import type { BrowseReviewWord } from '../../utils/vocab/types';
@@ -157,16 +159,17 @@ export default function FirstTestPanel({ refreshKey }: Props) {
     if (ready) beginRef.current();
   }, [loading, batch, mode, error]);
 
-  const makeRecheck = useCallback(async (wordId: string, usedSurface: string): Promise<RecallQuestion | string> => {
+  // 107：复检优先出造句题；没配 AI 或出题失败回退到填空，note 里写原因。
+  const makeRecheck = useCallback(async (wordId: string, usedSurface: string): Promise<RecheckOutcome> => {
     const word = batch.queue.find(entry => entry.id === wordId);
     if (!word) return '找不到这个词，无法换语境。';
     const exclude = new Set([...flaggedRef.current, ...recheckUsedRef.current, surfaceKey(wordId, usedSurface)]);
-    const generate = hasQuestionModel() ? requestModelQuestions : null;
-    const recheckRound = await prepareRecallRound([word], { generate, limit: 1, exclude, requireContext: true, noun: '新词' });
-    const question = recheckRound.questions[0];
-    if (!question) return recheckRound.skipped[0]?.reason ?? '没有别的语境可换。';
-    recheckUsedRef.current.add(surfaceKey(wordId, surfaceOf(question)));
-    return question;
+    const modelOn = hasQuestionModel();
+    const outcome = await prepareRecheck(word, {
+      generate: modelOn ? requestModelQuestions : null, generateUsage: modelOn && usageMixEnabled() ? requestUsageTasks : null, exclude, noun: '新词',
+    });
+    if (typeof outcome !== 'string') recheckUsedRef.current.add(surfaceKey(wordId, surfaceOf(outcome.question)));
+    return outcome;
   }, [batch.queue]);
 
   // 退出后焦点回到开始按钮，键盘用户不会迷路。

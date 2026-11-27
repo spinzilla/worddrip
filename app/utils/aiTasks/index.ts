@@ -6,6 +6,8 @@ import { createAiTaskCenter, type AiStreamArgs, type AiStreamResult } from './ce
 import { streamCompletion, streamErrorText } from './stream';
 import { parseOwnCheckRecord, parseExampleGenRecord } from '../vocab/examples';
 import type { ExampleGenArgs, OwnCheckArgs } from '../vocab/examples';
+import { parseExampleBatchRecord } from '../vocab/exampleBatch';
+import type { ExampleBatchArgs } from '../vocab/exampleBatch';
 import { parseDefCheckRecord } from '../vocab/definitionEn';
 import type { DefCheckArgs } from '../vocab/definitionEn';
 import { parseWritingTaskRecord, parseWritingReviewRecord } from '../writing/model';
@@ -48,6 +50,7 @@ const newId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.r
 export const RESULT_PARSERS = {
   'example-own': (text: string, args: unknown) => parseOwnCheckRecord(args as OwnCheckArgs, text),
   'example-gen': (text: string, args: unknown) => parseExampleGenRecord(args as ExampleGenArgs, text),
+  'example-batch': (text: string, args: unknown) => parseExampleBatchRecord(args as ExampleBatchArgs, text),
   'def-en-check': (text: string, args: unknown) => parseDefCheckRecord(args as DefCheckArgs, text),
   'writing-task': (text: string, args: unknown) => parseWritingTaskRecord(args as WritingTaskArgs, text),
   'writing-review': (text: string, args: unknown) => parseWritingReviewRecord(args as WritingReviewArgs, text),

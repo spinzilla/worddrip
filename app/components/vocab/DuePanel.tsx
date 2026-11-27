@@ -6,8 +6,10 @@ import { dueLabel, dueQueue, localToday } from '../../utils/vocab/due';
 import { startSession } from '../../utils/vocab/flashcards';
 import { statusLabel } from '../../utils/vocab/library';
 import type { FlashState } from '../../utils/vocab/flashcards';
-import { prepareRecallRound, surfaceKey, surfaceOf } from '../../utils/vocab/recall';
-import type { RecallQuestion, RecallRound } from '../../utils/vocab/recall';
+import { surfaceKey, surfaceOf } from '../../utils/vocab/recall';
+import type { RecallRound } from '../../utils/vocab/recall';
+import { prepareRecheck } from '../../utils/vocab/recheck';
+import type { RecheckOutcome } from '../../utils/vocab/recheck';
 import { consumePendingRecallQuestion, prepareCachedRecallRound } from '../../utils/vocab/recallCache';
 import { hasQuestionModel, requestModelQuestions, requestUsageTasks, usageMixEnabled } from '../../utils/vocab/recallModel';
 import type { BrowseReviewWord } from '../../utils/vocab/types';
@@ -136,16 +138,17 @@ export default function DuePanel({ refreshKey, startRequest = 0 }: Props) {
   }, [startRequest, loading, count, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 同日复检：同一个词换一个新语境（现成的别的例句，或模型现写）；永远不重复首轮和已用过的题面。
-  const makeRecheck = useCallback(async (wordId: string, usedSurface: string): Promise<RecallQuestion | string> => {
+  // 107：复检优先出造句题（AI 出题 + AI 判分）；没配 AI 或出题失败回退到填空，note 里写原因。
+  const makeRecheck = useCallback(async (wordId: string, usedSurface: string): Promise<RecheckOutcome> => {
     const word = queue.find(entry => entry.id === wordId);
     if (!word) return '找不到这个词，无法换语境。';
     const exclude = new Set([...flaggedRef.current, ...recheckUsedRef.current, surfaceKey(wordId, usedSurface)]);
-    const generate = hasQuestionModel() ? requestModelQuestions : null;
-    const round = await prepareRecallRound([word], { generate, limit: 1, exclude, requireContext: true });
-    const question = round.questions[0];
-    if (!question) return round.skipped[0]?.reason ?? '没有别的语境可换。';
-    recheckUsedRef.current.add(surfaceKey(wordId, surfaceOf(question)));
-    return question;
+    const modelOn = hasQuestionModel();
+    const outcome = await prepareRecheck(word, {
+      generate: modelOn ? requestModelQuestions : null, generateUsage: modelOn && usageMixEnabled() ? requestUsageTasks : null, exclude,
+    });
+    if (typeof outcome !== 'string') recheckUsedRef.current.add(surfaceKey(wordId, surfaceOf(outcome.question)));
+    return outcome;
   }, [queue]);
 
   // 退出后焦点回到刚才的入口，键盘用户不会迷路。

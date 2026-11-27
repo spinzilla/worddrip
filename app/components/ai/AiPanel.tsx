@@ -7,6 +7,8 @@ import { aiPanelState, DOCK_WIDTH, focusAppliedEpoch, markFocusApplied, STRIP_WI
 import OwnCheckResult from './OwnCheckResult';
 import ExampleGenResult from './ExampleGenResult';
 import DefCheckResult from './DefCheckResult';
+import ExampleBatchResult from './ExampleBatchResult';
+import { EXAMPLE_BATCH_KIND } from '../../utils/vocab/exampleBatch';
 import { EXAMPLE_CHECK_KIND } from '../../utils/vocab/ownCheckTask';
 import { EXAMPLE_GEN_KIND } from '../../utils/vocab/exampleGenTask';
 import { DEF_CHECK_KIND } from '../../utils/vocab/defCheckTask';
@@ -14,10 +16,11 @@ import { WRITING_REVIEW_KIND, WRITING_TASK_KIND } from '../../utils/writing';
 import { WritingReviewTaskBlock, WritingTaskTaskBlock } from '../writing/WritingBlocks';
 
 // 有结构化结果块的任务（093）：判句、AI 给例句、帮看释义；096 加上写作出题、写作批改。这类任务不显示模型的原始对话，不接追问。
-const STRUCTURED_KINDS = new Set<string>([EXAMPLE_CHECK_KIND, EXAMPLE_GEN_KIND, DEF_CHECK_KIND, WRITING_TASK_KIND, WRITING_REVIEW_KIND]);
+const STRUCTURED_KINDS = new Set<string>([EXAMPLE_CHECK_KIND, EXAMPLE_GEN_KIND, EXAMPLE_BATCH_KIND, DEF_CHECK_KIND, WRITING_TASK_KIND, WRITING_REVIEW_KIND]);
 const structuredBody = (kind: string, task: AiTask) => {
   if (kind === EXAMPLE_CHECK_KIND) return <OwnCheckResult task={task} showOriginal />;
   if (kind === EXAMPLE_GEN_KIND) return <ExampleGenResult task={task} />;
+  if (kind === EXAMPLE_BATCH_KIND) return <ExampleBatchResult task={task} />;
   if (kind === WRITING_TASK_KIND) return <WritingTaskTaskBlock task={task} />;
   if (kind === WRITING_REVIEW_KIND) return <WritingReviewTaskBlock task={task} />;
   return <DefCheckResult task={task} />;
@@ -239,6 +242,7 @@ function TaskRow({ task, open, onToggle, now, ready }: { task: AiTask; open: boo
 
 function PanelBody({ header, ready, active }: { header: React.ReactNode; ready: boolean; active: boolean }) {
   const t = useT();
+  const sendMobile = usePanelMode() === 'mobile';
   const tasks = useTasks();
   const context = useCurrentContextWord();
   const [dismissedEpoch, setDismissedEpoch] = useState<number | null>(null);
@@ -306,8 +310,9 @@ function PanelBody({ header, ready, active }: { header: React.ReactNode; ready: 
             placeholder={ready ? t('ai.ask') : t('ai.noModel')} aria-label={t('ai.ask')} data-testid="ai-ask-input"
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); ask(); } }}
             className="min-w-0 flex-1 resize-none rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink placeholder:text-faint disabled:opacity-60" />
-          <button type="submit" disabled={!ready || !question.trim()} aria-label={t('ai.send')} data-testid="ai-ask-send"
-            className="press inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ink text-white"><ArrowUp size={16} /></button>
+          {/* 108：按下时不让输入框失焦（键盘收起会让按钮位移，第一下点空），手机上按钮放大到 44px */}
+          <button type="submit" disabled={!ready || !question.trim()} aria-label={t('ai.send')} data-testid="ai-ask-send" onMouseDown={sendMobile ? event => event.preventDefault() : undefined}
+            className={`press inline-flex shrink-0 items-center justify-center rounded-full bg-ink text-white ${sendMobile ? 'h-11 w-11' : 'h-9 w-9'}`}><ArrowUp size={16} /></button>
         </form>
         {!ready && <p data-testid="ai-no-model" className="mt-1.5 text-xs text-clay">{t('ai.noModel')}</p>}
         {problem && <p role="alert" className="mt-1.5 text-xs text-danger">{problem}</p>}
@@ -343,7 +348,7 @@ function Sheet({ onClose, children }: { onClose: () => void; children: React.Rea
     if (dy > 70) { if (full) setFull(false); else onClose(); } else if (dy < -50) setFull(true);
   };
   return (
-    <div data-testid="ai-panel" data-mode="mobile" data-size={full ? 'full' : 'half'}
+    <div data-testid="ai-panel" data-keep-live="" data-mode="mobile" data-size={full ? 'full' : 'half'}
       className={`card fixed inset-x-0 bottom-0 z-[86] flex flex-col overflow-hidden rounded-b-none ${drag === null ? 'sheet-up' : ''}`}
       style={{ height: full ? 'calc(100dvh - 2rem)' : '58dvh', transform: drag && drag > 0 ? `translateY(${drag}px)` : undefined, transition: drag === null ? 'height 160ms ease' : 'none' }}>
       <div role="separator" aria-label={t('ai.dragHandle')} data-testid="ai-sheet-handle" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => setDrag(null)}
@@ -396,7 +401,7 @@ export default function AiPanelHost({ enabled }: { enabled: boolean }) {
 
   const dot = busy && !shown && <span data-testid="ai-dot" className="absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full border-2 border-page bg-accent" />;
   const lockTip = tip && locked && (
-    <div role="status" data-testid="ai-lock-tip"
+    <div role="status" data-testid="ai-lock-tip" data-keep-live=""
       className={`fixed z-[87] max-w-[16rem] rounded-xl bg-ink px-3 py-2 text-xs text-white shadow-lift fade-in ${mode === 'dock' ? 'right-12 top-3' : 'right-4 bottom-36'}`}>
       {t('ai.locked')}
     </div>
@@ -407,7 +412,7 @@ export default function AiPanelHost({ enabled }: { enabled: boolean }) {
       return (
         <>
           <button type="button" onClick={() => (locked ? showTip() : aiPanelState.setCollapsed(false))}
-            aria-label={t('ai.expand')} aria-disabled={locked} data-testid="ai-toggle" data-mode="dock" data-locked={locked ? '1' : '0'}
+            aria-label={t('ai.expand')} aria-disabled={locked} data-testid="ai-toggle" data-keep-live="" data-mode="dock" data-locked={locked ? '1' : '0'}
             style={{ width: STRIP_WIDTH }}
             className={`fixed bottom-0 right-0 top-0 z-[85] flex flex-col items-center gap-2 border-l border-line pt-4 ${locked ? 'cursor-not-allowed bg-shade text-faint' : 'bg-page text-accent hover:bg-shade'}`}>
             <span className="relative"><Sparkles size={18} />{dot}</span>
@@ -417,7 +422,7 @@ export default function AiPanelHost({ enabled }: { enabled: boolean }) {
       );
     }
     return (
-      <aside data-testid="ai-panel" data-mode="dock" style={{ width: DOCK_WIDTH }} className="fixed bottom-0 right-0 top-0 z-[85] border-l border-line bg-page">
+      <aside data-testid="ai-panel" data-keep-live="" data-mode="dock" style={{ width: DOCK_WIDTH }} className="fixed bottom-0 right-0 top-0 z-[85] border-l border-line bg-page">
         <PanelBody active ready={ready} header={
           <Header right={<button type="button" onClick={() => aiPanelState.setCollapsed(true)} aria-label={t('ai.collapse')} data-testid="ai-collapse"
             className="press inline-flex h-7 w-7 items-center justify-center rounded-full text-mute hover:text-ink"><PanelRightClose size={16} /></button>} />
@@ -431,8 +436,8 @@ export default function AiPanelHost({ enabled }: { enabled: boolean }) {
     <>
       {!shown && (
         <button type="button" onClick={() => (locked ? showTip() : aiPanelState.setOpen(true))}
-          aria-label={t('ai.open')} aria-disabled={locked} data-testid="ai-toggle" data-mode={mode} data-locked={locked ? '1' : '0'}
-          style={fabPos}
+          aria-label={t('ai.open')} aria-disabled={locked} data-testid="ai-toggle" data-keep-live="" data-mode={mode} data-locked={locked ? '1' : '0'}
+          style={fabPos} data-fab=""
           className={`press fixed z-[85] inline-flex ${mode === 'mobile' ? 'h-11 w-11' : 'h-12 w-12'} items-center justify-center rounded-full shadow-lift ${locked ? 'cursor-not-allowed bg-shade text-faint' : 'bg-ink text-white'}`}>
           <span className="relative inline-flex"><Sparkles size={20} />{dot}</span>
         </button>
@@ -440,7 +445,7 @@ export default function AiPanelHost({ enabled }: { enabled: boolean }) {
       {lockTip}
       {shown && (
         <>
-          <div className={`fixed inset-0 z-[84] ${mode === 'mobile' ? 'bg-ink/25 fade-in' : ''}`} data-testid="ai-backdrop" onClick={() => aiPanelState.setOpen(false)} />
+          <div className={`fixed inset-0 z-[84] ${mode === 'mobile' ? 'bg-ink/25 fade-in' : ''}`} data-testid="ai-backdrop" data-keep-live="" onClick={() => aiPanelState.setOpen(false)} />
           {mode === 'mobile' ? (
             <Sheet onClose={() => aiPanelState.setOpen(false)}>
               <PanelBody active ready={ready} header={
@@ -449,7 +454,7 @@ export default function AiPanelHost({ enabled }: { enabled: boolean }) {
               } />
             </Sheet>
           ) : (
-            <aside data-testid="ai-panel" data-mode="float" className="card slide-in fixed bottom-0 right-0 top-0 z-[86] w-[380px] max-w-[92vw] rounded-none rounded-l-2xl">
+            <aside data-testid="ai-panel" data-keep-live="" data-mode="float" className="card slide-in fixed bottom-0 right-0 top-0 z-[86] w-[380px] max-w-[92vw] rounded-none rounded-l-2xl">
               <PanelBody active ready={ready} header={
                 <Header right={<button type="button" onClick={() => aiPanelState.setOpen(false)} aria-label={t('ai.close')} data-testid="ai-close"
                   className="press inline-flex h-7 w-7 items-center justify-center rounded-full text-mute hover:text-ink"><X size={16} /></button>} />

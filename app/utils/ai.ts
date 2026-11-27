@@ -24,11 +24,11 @@ const readJson = (content: string): WordDefinition => {
     const match = content.match(/\{[\s\S]*\}/);
     if (!match) throw new Error(`model did not return JSON: ${content.slice(0, 120)}`);
     const parsed = JSON.parse(match[0]) as Partial<WordDefinition>;
-    if (typeof parsed.definition !== 'string') {
+    if (parsed.definition != null && typeof parsed.definition !== 'string') {
         throw new Error(`model returned unexpected keys: ${Object.keys(parsed).join(', ')}`);
     }
     const culture = (parsed as { culture?: unknown }).culture;
-    return { word: parsed.word ?? '', definition: parsed.definition, partOfSpeech: parsed.partOfSpeech ?? '', ...(typeof culture === 'string' && culture.trim() ? { culture: culture.trim() } : {}) };
+    return { word: parsed.word ?? '', definition: parsed.definition ?? '', partOfSpeech: parsed.partOfSpeech ?? '', ...(typeof culture === 'string' && culture.trim() ? { culture: culture.trim() } : {}) };
 };
 
 const answerLang = () => (getLang() === 'zh' ? 'Simplified Chinese' : 'English');

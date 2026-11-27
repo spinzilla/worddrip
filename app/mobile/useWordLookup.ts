@@ -35,7 +35,12 @@ export function useWordLookup(lang: DictLang | null, ja: boolean) {
   const askAI = (base: Def, n: number) => {
     setDef({ ...base, aiBusy: true, aiError: '' });
     AI.getWordDefinition(base.word, base.line.text, base.around, getDictSources().aiCulture).then(
-      ai => { if (n === seq.current) setDef(d => d && { ...d, ai, aiBusy: false }); },
+      ai => {
+        if (n !== seq.current) return;
+        // 113：AI 回了空释义就当没讲出来，不显示只有词和词性的空卡（以前缺字段会抛错走下面那支）。
+        if (!ai.definition.trim()) setDef(d => d && { ...d, aiBusy: false, aiError: 'empty definition' });
+        else setDef(d => d && { ...d, ai, aiBusy: false });
+      },
       (e: unknown) => { if (n === seq.current) setDef(d => d && { ...d, aiBusy: false, aiError: e instanceof Error ? e.message : String(e) }); },
     );
   };
