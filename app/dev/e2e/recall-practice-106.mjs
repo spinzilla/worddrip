@@ -28,7 +28,8 @@ const issue = `${new Date().getMonth() + 1}.${new Date().getDate()}`;
 const fakeLog = [];
 let batchMode = 'ok'; // ok | fail-once
 let batchFailed = false;
-const batchLog = () => fakeLog.filter(entry => entry.kind === 'batch');
+const batchLog = () => fakeLog.filter(entry => entry.kind === 'batch'); // 114：= 场景批量请求
+const refLog = () => fakeLog.filter(entry => entry.kind === 'ref'); // 单个词的参考句请求
 const fakeServer = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
@@ -49,10 +50,13 @@ const fakeServer = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ error: { message: 'fake batch failure' } }));
       return;
     }
-    reply(JSON.stringify({ items: items.map(({ id, target }) => ({
-      id, sentence: `Students were asked to stay ${target} during the group project.`,
-      collocation: `stay ${target}`, chinese: `小组项目期间，同学们被要求保持${target}。`,
-    })) }));
+    reply(JSON.stringify({ items: items.map(({ id, target }) => ({ id, scenario: `用 ${target} 说说你这周写论文时遇到的一个小难题` })) }));
+    return;
+  }
+  if (prompt.includes('Expression:')) {
+    const word = /"target":\s*"([^"]+)"/.exec(prompt)?.[1] ?? 'resilient';
+    fakeLog.push({ kind: 'ref', target: word });
+    reply(JSON.stringify({ examples: [{ sentence: `Students were asked to stay ${word} during the group project.`, collocation: `stay ${word}`, chinese: `小组项目期间，同学们被要求保持${word}。` }] }));
     return;
   }
   const target = /Target expression: "([^"]+)"/.exec(prompt)?.[1] ?? 'resilient';
@@ -217,12 +221,16 @@ try {
   assert.deepEqual([...order.slice(0, 2)].sort(), ['coherent', 'durable'], `A：答错 / 忘记的排前面：${order}`);
   pass(`A：结果页直接出现趁热造个句，3 张小卡，顺序 ${order.join(' → ')}`);
 
-  await page.waitUntil('3 张卡都有 AI 例句', "document.querySelectorAll('[data-testid=practice-ai][data-state=ready]').length === 3", { timeout: 30_000 });
-  assert.equal(batchLog().length, 1, `A：批量请求只发 1 个，实际 ${batchLog().length}`);
+  await page.waitUntil('3 张卡都有场景提示', "document.querySelectorAll('[data-testid=practice-scenario][data-state=ready]').length === 3", { timeout: 30_000 });
+  assert.equal(batchLog().length, 1, `A：场景批量请求只发 1 个，实际 ${batchLog().length}`);
   assert.deepEqual([...batchLog()[0].ids].sort(), [ID(0), ID(1), ID(2)]);
-  assert.equal(fakeLog.filter(entry => entry.kind !== 'batch').length, 0, 'A：自动请求里没有别的请求');
-  assert.equal(await count(page, '[data-testid=practice-ai-sentence]'), 3);
-  pass('A：结果页 AI 例句只发了 1 个批量请求，每张卡 1 句');
+  assert.equal(fakeLog.filter(entry => entry.kind !== 'batch').length, 0, 'A：结果页出现时没有「写例句」等别的请求');
+  assert.equal(await count(page, '[data-testid=practice-scenario-text]'), 3, 'A：每张卡 1 句场景');
+  assert.equal(await count(page, '[data-testid=practice-input]'), 3, 'A：每张卡有输入框');
+  assert.match(await textOf(page, `${card('coherent')} [data-testid=practice-scenario-text]`), /用 coherent .*小难题/);
+  assert.equal(await count(page, '[data-testid=practice-ref-sentence]'), 0, 'A：没点之前没有参考句');
+  assert.equal(await count(page, '[data-testid=practice-ref-ask]'), 3, 'A：每张卡有「看个参考句」');
+  pass('A：结果页只发了 1 个场景批量请求，每张卡有中文场景和输入框，没有自动例句');
   await shot(page, 'A-1280-practice.png');
 
   // 第一张卡（coherent 或 durable）：自己写一句 → 让 AI 看看 → 存改后。选 coherent。
@@ -234,9 +242,15 @@ try {
   await shot(page, 'A-1280-check-result.png');
   await clickControl(page, `${card('coherent')} [data-testid=own-save-fixed]`);
   await page.waitFor(`${card('coherent')} [data-testid=own-saved]`);
-  // durable：存 AI 例句
-  await clickControl(page, `${card('durable')} [data-testid=practice-save-ai]`);
-  await page.waitFor(`${card('durable')} [data-testid=practice-ai-saved]`);
+  // durable：点「看个参考句」才请求这一个词 → 存这句
+  assert.equal(refLog().length, 0, 'A：点之前没有参考句请求');
+  await clickControl(page, `${card('durable')} [data-testid=practice-ref-ask]`);
+  await page.waitFor(`${card('durable')} [data-testid=practice-ref-sentence]`, { timeout: 30_000 });
+  assert.equal(refLog().length, 1, 'A：点一次只发 1 个参考句请求');
+  assert.deepEqual(refLog()[0].target, 'durable');
+  await shot(page, 'A-1280-reference.png');
+  await clickControl(page, `${card('durable')} [data-testid=practice-save-ref]`);
+  await page.waitFor(`${card('durable')} [data-testid=practice-ref-saved]`);
   // resilient：跳过
   await clickControl(page, `${card('resilient')} [data-testid=practice-skip]`);
   await page.waitUntil('跳过后少一张卡', "document.querySelectorAll('[data-testid=practice-card]').length === 2");
@@ -264,7 +278,7 @@ try {
   assert.equal(aExamples.coherent[0].sentence, 'The team stayed coherent after the setback.');
   assert.equal(aExamples.coherent[0].original, own);
   assert.equal(aExamples.durable.length, 1);
-  assert.equal(aExamples.durable[0].source, 'AI生成', 'A：存这句的来源是「AI生成」');
+  assert.equal(aExamples.durable[0].source, 'AI生成', 'A：存参考句的来源是「AI生成」');
   assert.equal(examplesOf(session, 'resilient').length, 0, 'A：跳过的词什么都没存');
   const stateA = wordStates(session);
   assert.equal(stateA.length, 3);
@@ -284,6 +298,8 @@ try {
   await page.waitFor('[data-testid=practice]');
   assert.equal(await count(page, '[data-testid=practice-card]'), 3, 'B：仍有 3 张小卡');
   assert.equal(await count(page, '[data-testid=practice-no-model]'), 3, 'B：每张卡有「去设置配 AI」的提示');
+  assert.match(await textOf(page, `${card('resilient')} [data-testid=practice-scenario-text]`), /用 resilient 写一句和你自己有关的话/, 'B：显示固定模板场景');
+  assert.equal(await count(page, '[data-testid=practice-ref-ask]'), 0, 'B：没配 AI 没有「看个参考句」');
   assert.equal(await page.evaluate(sel => document.querySelector(sel).disabled, '[data-testid=practice-check]'), true, 'B：让 AI 看看不可点');
   const sentenceB = 'Resilient students keep going after failure.';
   await page.type(`${card('resilient')} [data-testid=practice-input]`, sentenceB);
@@ -308,13 +324,13 @@ try {
   const batchBeforeC = batchLog().length;
   ({ session, page } = await launch(session, true));
   await runExam(page);
-  await page.waitUntil('3 张卡都显示失败', "document.querySelectorAll('[data-testid=practice-ai][data-state=failed]').length === 3", { timeout: 30_000 });
+  await page.waitUntil('3 张卡都显示失败', "document.querySelectorAll('[data-testid=practice-scenario][data-state=failed]').length === 3", { timeout: 30_000 });
   assert.equal(await count(page, '[data-testid=practice-retry]'), 3, 'C：每张卡都有重试');
   assert.match(await textOf(page, '[data-testid=practice-failed-text]'), /没拿到/);
   assert.equal(await exists(page, '[data-testid=practice-input]'), true, 'C：失败时输入框仍可用');
   await shot(page, 'C-1280-failed.png');
   await clickControl(page, '[data-testid=practice-retry]');
-  await page.waitUntil('重试后 3 张卡恢复', "document.querySelectorAll('[data-testid=practice-ai][data-state=ready]').length === 3", { timeout: 30_000 });
+  await page.waitUntil('重试后 3 张卡恢复', "document.querySelectorAll('[data-testid=practice-scenario][data-state=ready]').length === 3", { timeout: 30_000 });
   assert.equal(batchLog().length - batchBeforeC, 2, 'C：共 2 个批量请求（失败 1 + 重试 1）');
   await shot(page, 'C-1280-recovered.png');
   await finishRound(page);

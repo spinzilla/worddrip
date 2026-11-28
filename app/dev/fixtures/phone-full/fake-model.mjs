@@ -41,23 +41,16 @@ export function answerFor(prompt) {
     }
     return { kind: 'grade', content: GRADE_JSON(prompt.includes('Task type:')) };
   }
-  // 110：「给这轮词写例句」（趁热造个句 / 批量例句）的提示词，要求回 {"items":[{id,sentence,collocation,chinese}]}，句子里要含目标词。
-  if (prompt.includes('You write example sentences') && prompt.includes('{"items":[{"id"')) {
+  // 114：趁热造个句的「给这轮词出场景」提示词，要求回 {"items":[{id,scenario}]}（中文场景，不含英文例句）。
+  if (prompt.includes('writing-practice scenarios') && prompt.includes('{"items":[{"id"')) {
     const marker = 'Words:';
     const tail = prompt.slice(prompt.lastIndexOf(marker) + marker.length);
     const end = tail.indexOf('Return only one JSON object');
     let list = [];
     try { list = JSON.parse(end >= 0 ? tail.slice(0, end) : tail); } catch { /* 取不到就给空 */ }
     return {
-      kind: 'examples-batch',
-      content: JSON.stringify({
-        items: list.map(it => ({
-          id: it.id,
-          sentence: `In the seminar, the lecturer explained how students can ${it.target} their ideas clearly when writing a short academic essay.`,
-          collocation: `${it.target} + noun`,
-          chinese: `在研讨课上，讲师解释了学生写学术短文时如何清楚地使用「${it.target}」。`,
-        })),
-      }),
+      kind: 'scenario-batch',
+      content: JSON.stringify({ items: list.map(it => ({ id: it.id, scenario: `用 ${it.target} 说说你这周写论文时遇到的一个小难题` })) }),
     };
   }
   if (prompt.includes('You write example sentences')) {

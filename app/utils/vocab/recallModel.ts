@@ -124,7 +124,7 @@ format "paraphrase" (the student rewrites a sentence using the target, without b
 - "reference": the original rewritten with the target; keep the meaning; wrap the target form in double square brackets exactly once.
 
 format "compose" (the student writes one new sentence with the given target):
-- "instruction": one or two English sentences asking for ONE sentence that uses the target (write the target exactly as given) in a CONCRETE academic or campus situation, with one or two constraints that test real usage (subject, tense, collocation or structure), e.g. "Write one sentence using comprise to describe the structure of a university course. Use the whole course as the subject and mention at least two types of module." Never ask for "any sentence".
+- "instruction": one or two English sentences asking for ONE sentence that uses the target (write the target exactly as given) in a CONCRETE academic or campus situation, with one or two constraints that test real usage (subject, tense, collocation or structure), e.g. "Write one sentence using comprise to describe the structure of a university course. Use the whole course as the subject and mention at least two types of module." Never ask for "any sentence". The instruction must supply the content to express (what happened / what to describe), so any student can answer it; never ask about the student's own past or assume they have done or own something specific (written a paper, had a job, travelled abroad, kept a pet…). Pick situations anyone knows (classes and exams, weather, food, phones, traffic, health, friends and family, news).
 - "original": "" (empty string).
 - "reference": one good answer that meets every constraint; wrap the target form in double square brackets exactly once.
 

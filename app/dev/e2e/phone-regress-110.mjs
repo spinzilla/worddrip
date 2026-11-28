@@ -198,18 +198,19 @@ async function main() {
   await sleep(500);
   const sP3 = await shot('p3-summary-top');
   check('P3', /趁热造个句/.test(sum), `结果页有「趁热造个句」=${/趁热造个句/.test(sum)}；有「让 AI 看看」=${/让 AI 看看/.test(sum)}`, sP3);
-  // P3 补：假模型现在对「给这轮词写例句」回正确格式 → 「趁热造个句」里应显示正常例句，而不是「AI 例句没拿到」
+  // P3 补（114）：假模型对「给这轮词出场景」回正确格式 → 「趁热造个句」里应显示中文场景，不再自动出英文例句
   for (let i = 0; i < 20; i++) {
     const t = await ev(() => document.querySelector('[data-testid=recall-summary]')?.innerText ?? '');
-    if (/seminar/.test(t) || /没拿到/.test(t) && i > 10) break;
+    if (/小难题/.test(t) || /没拿到/.test(t) && i > 10) break;
     await sleep(1000);
   }
   const sumEx = await ev(() => document.querySelector('[data-testid=recall-summary]')?.innerText ?? '');
-  await ev(() => { const w = document.createTreeWalker(document.querySelector('[data-testid=recall-summary]') ?? document.body, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) if (/seminar/.test(n.data)) { n.parentElement.scrollIntoView({ block: 'center' }); break; } });
+  await ev(() => { const w = document.createTreeWalker(document.querySelector('[data-testid=recall-summary]') ?? document.body, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) if (/小难题/.test(n.data)) { n.parentElement.scrollIntoView({ block: 'center' }); break; } });
   await sleep(500);
   const sPex = await shot('p3-hot-examples');
-  const exReq = fake.requests.filter(r => r.kind === 'examples-batch').length;
-  check('P3-examples', /seminar/.test(sumEx) && !/AI 例句没拿到/.test(sumEx), `趁热造个句里例句正常显示=${/seminar/.test(sumEx)}；还有「AI 例句没拿到」=${/AI 例句没拿到/.test(sumEx)}；假模型收到的批量例句请求=${exReq}`, sPex);
+  const exReq = fake.requests.filter(r => r.kind === 'scenario-batch').length;
+  const autoExamples = fake.requests.filter(r => r.kind === 'examples-batch' || r.kind === 'examples').length;
+  check('P3-examples', /小难题/.test(sumEx) && !/场景提示没拿到/.test(sumEx) && autoExamples === 0, `趁热造个句里场景正常显示=${/小难题/.test(sumEx)}；还有「场景提示没拿到」=${/场景提示没拿到/.test(sumEx)}；假模型收到的场景请求=${exReq}；自动例句请求=${autoExamples}`, sPex);
   // P8：结果页滚到底，悬浮按钮是否压住控件
   await ev(() => { const s = document.querySelector('[data-testid=recall-summary]'); s?.scrollIntoView(false); window.scrollTo(0, document.body.scrollHeight); const sc = [...document.querySelectorAll('*')].filter(e => e.scrollHeight > e.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(e).overflowY)); sc.forEach(e => { e.scrollTop = e.scrollHeight; }); });
   await sleep(600);

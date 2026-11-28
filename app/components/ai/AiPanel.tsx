@@ -8,7 +8,7 @@ import OwnCheckResult from './OwnCheckResult';
 import ExampleGenResult from './ExampleGenResult';
 import DefCheckResult from './DefCheckResult';
 import ExampleBatchResult from './ExampleBatchResult';
-import { EXAMPLE_BATCH_KIND } from '../../utils/vocab/exampleBatch';
+import { SCENARIO_BATCH_KIND } from '../../utils/vocab/exampleBatch';
 import { EXAMPLE_CHECK_KIND } from '../../utils/vocab/ownCheckTask';
 import { EXAMPLE_GEN_KIND } from '../../utils/vocab/exampleGenTask';
 import { DEF_CHECK_KIND } from '../../utils/vocab/defCheckTask';
@@ -16,11 +16,11 @@ import { WRITING_REVIEW_KIND, WRITING_TASK_KIND } from '../../utils/writing';
 import { WritingReviewTaskBlock, WritingTaskTaskBlock } from '../writing/WritingBlocks';
 
 // 有结构化结果块的任务（093）：判句、AI 给例句、帮看释义；096 加上写作出题、写作批改。这类任务不显示模型的原始对话，不接追问。
-const STRUCTURED_KINDS = new Set<string>([EXAMPLE_CHECK_KIND, EXAMPLE_GEN_KIND, EXAMPLE_BATCH_KIND, DEF_CHECK_KIND, WRITING_TASK_KIND, WRITING_REVIEW_KIND]);
+const STRUCTURED_KINDS = new Set<string>([EXAMPLE_CHECK_KIND, EXAMPLE_GEN_KIND, SCENARIO_BATCH_KIND, DEF_CHECK_KIND, WRITING_TASK_KIND, WRITING_REVIEW_KIND]);
 const structuredBody = (kind: string, task: AiTask) => {
   if (kind === EXAMPLE_CHECK_KIND) return <OwnCheckResult task={task} showOriginal />;
   if (kind === EXAMPLE_GEN_KIND) return <ExampleGenResult task={task} />;
-  if (kind === EXAMPLE_BATCH_KIND) return <ExampleBatchResult task={task} />;
+  if (kind === SCENARIO_BATCH_KIND) return <ExampleBatchResult task={task} />;
   if (kind === WRITING_TASK_KIND) return <WritingTaskTaskBlock task={task} />;
   if (kind === WRITING_REVIEW_KIND) return <WritingReviewTaskBlock task={task} />;
   return <DefCheckResult task={task} />;
