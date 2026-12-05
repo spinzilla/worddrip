@@ -155,10 +155,13 @@ export const readSseContent = async (
   return content;
 };
 
-export const recognizeInboxImage = async (
+/** 发图给视觉模型、按给定提示词和解析函数取回结果（随手记的单词识别和 115 的笔记结构识别共用）。 */
+export const recognizeImageWith = async <T,>(
   image: InboxImage,
+  prompt: string,
+  parse: (content: string) => T,
   options: RecognizeOptions = {},
-): Promise<InboxRecognizedWord[]> => {
+): Promise<T> => {
   const endpoint = getEndpoint();
   const config = getAIConfig();
   if (!endpoint || !config.model.trim()) {
@@ -177,7 +180,7 @@ export const recognizeInboxImage = async (
     messages: [{
       role: 'user',
       content: [
-        { type: 'text', text: PROMPT },
+        { type: 'text', text: prompt },
         { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.base64}` } },
       ],
     }],
@@ -226,7 +229,7 @@ export const recognizeInboxImage = async (
     } else {
       content = await attempt(false);
     }
-    return parseInboxResponse(content);
+    return parse(content);
   } catch (error) {
     if (error instanceof Error && (error.message.startsWith('模型返回格式') || error.message.startsWith('视觉模型返回 HTTP'))) {
       throw error;
@@ -239,3 +242,6 @@ export const recognizeInboxImage = async (
     throw new Error('连接视觉模型失败，请检查网络、接口地址和密钥后重试。');
   }
 };
+
+export const recognizeInboxImage = (image: InboxImage, options: RecognizeOptions = {}): Promise<InboxRecognizedWord[]> =>
+  recognizeImageWith(image, PROMPT, parseInboxResponse, options);

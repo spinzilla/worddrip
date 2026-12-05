@@ -146,7 +146,7 @@ try {
   await page.reload();
   await page.waitReady('nav button');
   await setFakeModel();
-  await page.click('nav button:first-child');
+  await page.click('header nav button:nth-child(2)'); // 117：第一项是「笔记」，词库是第二项
   await page.waitFor('[data-testid=daily-card]');
 
   // 1. 今日新词滑卡：打开后两个悬浮按钮应暂时隐藏；收起后回来

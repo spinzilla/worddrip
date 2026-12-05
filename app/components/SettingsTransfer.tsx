@@ -93,7 +93,7 @@ export default function SettingsTransfer() {
       </Card>
 
       {candidate && (
-        <div className="fixed inset-0 z-[80] flex items-end justify-center bg-ink/35 p-0 sm:items-center sm:p-6" role="presentation">
+        <div className="fixed inset-0 z-[89] flex items-end justify-center bg-ink/35 p-0 sm:items-center sm:p-6" role="presentation">
           <div role="dialog" aria-modal="true" aria-labelledby="library-confirm-title" className="max-h-[92vh] w-full overflow-y-auto rounded-t-2xl bg-page p-5 shadow-card sm:max-w-lg sm:rounded-2xl" data-testid="library-confirm">
             <div className="flex items-start justify-between gap-3">
               <div>

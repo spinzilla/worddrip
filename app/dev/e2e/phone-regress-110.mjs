@@ -201,16 +201,16 @@ async function main() {
   // P3 补（114）：假模型对「给这轮词出场景」回正确格式 → 「趁热造个句」里应显示中文场景，不再自动出英文例句
   for (let i = 0; i < 20; i++) {
     const t = await ev(() => document.querySelector('[data-testid=recall-summary]')?.innerText ?? '');
-    if (/小难题/.test(t) || /没拿到/.test(t) && i > 10) break;
+    if (/公交晚点/.test(t) || /没拿到/.test(t) && i > 10) break;
     await sleep(1000);
   }
   const sumEx = await ev(() => document.querySelector('[data-testid=recall-summary]')?.innerText ?? '');
-  await ev(() => { const w = document.createTreeWalker(document.querySelector('[data-testid=recall-summary]') ?? document.body, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) if (/小难题/.test(n.data)) { n.parentElement.scrollIntoView({ block: 'center' }); break; } });
+  await ev(() => { const w = document.createTreeWalker(document.querySelector('[data-testid=recall-summary]') ?? document.body, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) if (/公交晚点/.test(n.data)) { n.parentElement.scrollIntoView({ block: 'center' }); break; } });
   await sleep(500);
   const sPex = await shot('p3-hot-examples');
   const exReq = fake.requests.filter(r => r.kind === 'scenario-batch').length;
   const autoExamples = fake.requests.filter(r => r.kind === 'examples-batch' || r.kind === 'examples').length;
-  check('P3-examples', /小难题/.test(sumEx) && !/场景提示没拿到/.test(sumEx) && autoExamples === 0, `趁热造个句里场景正常显示=${/小难题/.test(sumEx)}；还有「场景提示没拿到」=${/场景提示没拿到/.test(sumEx)}；假模型收到的场景请求=${exReq}；自动例句请求=${autoExamples}`, sPex);
+  check('P3-examples', /公交晚点/.test(sumEx) && !/场景提示没拿到/.test(sumEx) && autoExamples === 0, `趁热造个句里场景正常显示=${/公交晚点/.test(sumEx)}；还有「场景提示没拿到」=${/场景提示没拿到/.test(sumEx)}；假模型收到的场景请求=${exReq}；自动例句请求=${autoExamples}`, sPex);
   // P8：结果页滚到底，悬浮按钮是否压住控件
   await ev(() => { const s = document.querySelector('[data-testid=recall-summary]'); s?.scrollIntoView(false); window.scrollTo(0, document.body.scrollHeight); const sc = [...document.querySelectorAll('*')].filter(e => e.scrollHeight > e.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(e).overflowY)); sc.forEach(e => { e.scrollTop = e.scrollHeight; }); });
   await sleep(600);
@@ -240,7 +240,7 @@ async function main() {
     const probe = () => ev(() => {
       const c = document.querySelector('[data-testid=recheck-card]'); if (!c) return null;
       const r = c.getBoundingClientRect(); const ta = c.querySelector('textarea'); const tr = ta?.getBoundingClientRect();
-      const full = x => !!x && x.width > 0 && x.height > 0 && x.top >= 0 && x.left >= 0 && x.bottom <= innerHeight && x.right <= innerWidth;
+      const full = x => !!x && x.width > 0 && x.height > 0 && x.top >= -1 && x.left >= -1 && x.bottom <= innerHeight + 1 && x.right <= innerWidth + 1; // 留 1px：scrollIntoView 后卡顶常是 -0.x 的小数像素
       const fabs = [...document.querySelectorAll('[data-testid=ai-toggle],[data-testid=vocab-fab-toggle],[data-testid=vocab-fab]')]
         .filter(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(e).visibility !== 'hidden'; })
         .map(e => e.getBoundingClientRect());
@@ -248,8 +248,8 @@ async function main() {
       return {
         phase: c.dataset.phase, text: (c.innerText ?? '').replace(/\s+/g, ' ').slice(0, 160), ta: !!ta,
         fmt: [...c.querySelectorAll('[data-testid=recall-format]')].map(e => e.innerText),
-        rect: { top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height) }, viewH: innerHeight,
-        cardFullyVisible: full(r), cardTopVisible: r.top >= 0 && r.top < innerHeight - 60, textareaFullyVisible: full(tr), fabOverlap,
+        rect: { top: Math.round(r.top * 10) / 10, bottom: Math.round(r.bottom), h: Math.round(r.height) }, viewH: innerHeight,
+        cardFullyVisible: full(r), cardTopVisible: r.top >= -1 && r.top < innerHeight - 60, textareaFullyVisible: full(tr), fabOverlap,
       };
     });
     // 点完「换个语境再练」后不动手：题卡在不在屏幕里？（产品是否要用户自己找）

@@ -14,6 +14,7 @@ pub mod manual;
 pub mod metadata;
 pub mod models;
 pub mod notes;
+pub mod notestruct;
 pub mod pick;
 pub mod query;
 pub mod quicknote;

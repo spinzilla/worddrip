@@ -110,7 +110,7 @@ try {
   page = await connect({ port: session.port });
   await page.waitReady();
   const hook = () => page.evaluate(baseUrl => {
-    localStorage.setItem('linguaclip_ai_config', JSON.stringify({ baseUrl, apiKey: 'dummy-e2e-key', model: 'fake-vision', temperature: 1 }));
+    localStorage.setItem('es.inbox.mode', 'words'); localStorage.setItem('linguaclip_ai_config', JSON.stringify({ baseUrl, apiKey: 'dummy-e2e-key', model: 'fake-vision', temperature: 1 }));
     window.__ES_E2E_HTTP_FETCH__ = window.fetch.bind(window);
   }, `http://127.0.0.1:${port}/v1`);
 

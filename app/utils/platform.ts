@@ -8,11 +8,17 @@ export function isMobilePlatform(userAgent = typeof navigator === 'undefined' ? 
 export const IS_MOBILE = isMobilePlatform();
 export const IS_WINDOWS = !IS_MOBILE && typeof navigator !== 'undefined' && /Windows/.test(navigator.userAgent);
 
-// 手机只做「复习和记词」：导航只有词库、设置（用户 2026-11-12 定）。
-export function navStates(mobile: boolean, podcasts: boolean): AppState[] {
+// 117：笔记是首页。电脑五项：笔记 / 词库 / 精听 / 教练 / 设置（导航里的 UPLOAD 代表「精听」）。
+// 手机只做「复习和记词」，不放精听和教练（用户 2026-11-12 定）。
+export function navStates(mobile: boolean): AppState[] {
   return mobile
-    ? [AppState.VOCAB, AppState.SETTINGS]
-    : [AppState.UPLOAD, ...(podcasts ? [AppState.PODCASTS] : []), AppState.LIBRARY, AppState.VOCAB, AppState.COACH, AppState.SETTINGS];
+    ? [AppState.NOTES, AppState.VOCAB, AppState.SETTINGS]
+    : [AppState.NOTES, AppState.VOCAB, AppState.UPLOAD, AppState.COACH, AppState.SETTINGS];
+}
+
+/** 「精听」里的小标签：视频、播客（官方版开了播客时）、收藏的听力句子。 */
+export function listeningStates(podcasts: boolean): AppState[] {
+  return [AppState.UPLOAD, ...(podcasts ? [AppState.PODCASTS] : []), AppState.LIBRARY];
 }
 
 // 设置分页：手机不显示「练习」（视频分段、精听、日语分词）、导入、快捷键。

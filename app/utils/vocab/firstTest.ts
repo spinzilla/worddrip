@@ -102,25 +102,29 @@ export function firstTestQueue(words: readonly BrowseReviewWord[], issue: string
 }
 
 export interface FirstTestBatch {
-  /** 本批要出题的新词（最多 7 个，按期内原顺序）。没有可出题数据的会在出题时跳过并计数。 */
+  /** 本批要出题的新词（同一批只含笔记词或普通词；分别最多 15 / 7 个）。没有可出题数据的会在出题时跳过并计数。 */
   queue: BrowseReviewWord[];
-  /** 本批之后这个范围还剩多少个 🌱（不含本批取走的 7 个）。 */
+  limit: number;
+  /** 本批之后这个范围还剩多少个 🌱（包含下一来源批次的词）。 */
   remaining: number;
   /** 这个范围一共有多少个 🌱。 */
   total: number;
 }
 
 /**
- * 取一批新词：最多 FIRST_TEST_LIMIT 个，按期内原顺序。
+ * 取一批新词：以当前队列首词的来源类别为准，只取同类词，按原顺序；笔记词最多 15 个，普通词最多 7 个。
  * 数据不全的词不在这里剔除——交给 030 的 prepareRecallRound 跳过并计数，和到期复习同一套逻辑。
  */
 export function firstTestBatch(
   words: readonly BrowseReviewWord[],
   issue: string,
-  limit: number = FIRST_TEST_LIMIT,
+  requestedLimit?: number,
 ): FirstTestBatch {
-  if (limit < 1) throw new Error('每批新词至少 1 个');
-  const queue = firstTestQueue(words, issue);
-  const take = queue.slice(0, limit);
-  return { queue: take, remaining: queue.length - take.length, total: queue.length };
+  const ordered = firstTestQueue(words, issue);
+  const isNoteBatch = ordered[0]?.source.startsWith('笔记') ?? false;
+  const maximum = isNoteBatch ? 15 : FIRST_TEST_LIMIT;
+  if (requestedLimit !== undefined && requestedLimit < 1) throw new Error('每批新词至少 1 个');
+  const limit = Math.min(requestedLimit ?? maximum, maximum);
+  const take = ordered.filter(word => word.source.startsWith('笔记') === isNoteBatch).slice(0, limit);
+  return { queue: take, limit, remaining: ordered.length - take.length, total: ordered.length };
 }

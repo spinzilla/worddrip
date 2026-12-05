@@ -1,8 +1,9 @@
 import { gradeSpelling } from './grading';
 import type { ModelGrade } from './grading';
 import { gradeWithModel } from './gradingModel';
-import type { RecallQuestion } from './recall';
+import type { RecallQuestion, ReverseRecallData } from './recall';
 import type { ReviewSubmitRequest } from './types';
+import { sameWordForm } from './text';
 
 /**
  * 把「一道题 + 用户答案」变成可显示、可写库的判定（031）。
@@ -30,6 +31,8 @@ export interface EvaluateOptions {
   modelOn: boolean;
   /** 测试可注入；默认走真实模型客户端。 */
   grader?: typeof gradeWithModel;
+  /** 118：反向回想题本地判定不匹配后调用；测试可注入假模型。 */
+  reverseJudge?: (answer: string, context: ReverseRecallData) => Promise<{ canReplace: boolean; reason: string }>;
   /** 用户点了「忘记了」：不看写了什么、不请求模型，直接按答错计。 */
   forgot?: boolean;
 }
@@ -50,6 +53,30 @@ export function forgotEvaluation(question: Pick<RecallQuestion, 'answers' | 'tar
 
 export async function evaluateAnswer(question: RecallQuestion, written: string, options: EvaluateOptions): Promise<Evaluation> {
   if (options.forgot) return forgotEvaluation(question);
+  if (question.format === 'reverse' && question.reverseRecall) {
+    const expected = question.target;
+    if (!written.trim()) return { grade: { origin: 'program', kind: 'wrong', reason: '没作答', expected, model: null }, correct: false };
+    if (sameWordForm(expected, written)) {
+      return { grade: { origin: 'program', kind: 'correct', reason: '写对了笔记里的升级词。', expected, model: null }, correct: true };
+    }
+    if (question.reverseRecall.upgradeAlternatives.some(word => sameWordForm(word, written))) {
+      return { grade: { origin: 'program', kind: 'correct', reason: `同组的另一个升级词也算对：${question.reverseRecall.groupWords.join(' · ')}`, expected, model: null }, correct: true };
+    }
+    if (!options.modelOn) {
+      return { grade: { origin: 'self', kind: 'manual', reason: `笔记里记的是 ${expected}。没有配置 AI，请对照判断；意思正确的其它同义词也可以申诉。`, expected, model: null }, correct: null };
+    }
+    try {
+      if (!options.reverseJudge) throw new Error('没有可用的反向回想判分器');
+      const result = await options.reverseJudge(written.trim(), question.reverseRecall);
+      return {
+        grade: { origin: 'model', kind: result.canReplace ? 'correct' : 'wrong', reason: result.canReplace ? `意思可以替换原说法；你笔记里记的是 ${expected}。${result.reason}` : result.reason, expected, model: null },
+        correct: result.canReplace,
+      };
+    } catch (error) {
+      const why = errorText(error);
+      return { grade: { origin: 'self', kind: 'manual', reason: `AI 判分没成功（${why}），这题没有算错；可重试或按自己的理解判。笔记里记的是 ${expected}。`, expected, model: null }, correct: null };
+    }
+  }
   if (!question.selfCheck) {
     const spelling = gradeSpelling(question, written);
     const grade: Grade = { origin: 'program', kind: spelling.kind, reason: spelling.reason, expected: spelling.expected, model: null };

@@ -8,6 +8,11 @@ import Studio from './components/Studio';
 import WatchPage from './components/WatchPage';
 import CustomPanel, { PanelChoice, nextPick, paceOf, resumeChoice } from './components/CustomPanel';
 import VocabPage from './components/vocab/VocabPage';
+import NotesPage from './components/vocab/NotesPage';
+import PartCPage from './components/vocab/PartCPage';
+import { onOpenPartC } from './utils/vocab/partcNav';
+import { requestSearchFocus } from './utils/vocab/homeSearch';
+import { hideWindow, startSummon } from './utils/summon';
 import CoachPage from './components/coach/CoachPage';
 import { Listen, PodcastPicker, ProHost, Reader, StarterHost, podcastRate } from '@pro';
 import type { ReadBy } from './utils/storage';
@@ -47,7 +52,7 @@ import { onGotoDailySettings } from './utils/vocab/dailyWords';
 import QuickNoteHost from './components/QuickNoteHost';
 import AiPanelHost from './components/ai/AiPanel';
 import { registerNoteSource } from './utils/quicknote/context';
-import { IS_MOBILE } from './utils/platform';
+import { IS_MOBILE, IS_WINDOWS } from './utils/platform';
 
 let orphansAsked = false; // StrictMode runs effects twice in dev
 async function askAboutOrphans() {
@@ -103,7 +108,7 @@ export default function App() {
     };
   }, []);
 
-  const [appState, setAppState] = useState<AppState>(IS_MOBILE ? AppState.VOCAB : AppState.UPLOAD);
+  const [appState, setAppState] = useState<AppState>(AppState.NOTES); // 117：打开就是笔记页
   // Which shelf a page returns to: the videos, or the podcast tab.
   const homeRef = useRef<AppState.UPLOAD | AppState.PODCASTS>(AppState.UPLOAD);
   if (appState === AppState.UPLOAD || appState === AppState.PODCASTS) homeRef.current = appState;
@@ -393,6 +398,41 @@ export default function App() {
   useEffect(() => onTodayGoto(go => todayGotoRef.current(go)), []);
   const exitPractice = () => { setShowComplete(false); goHome(); customRef.current = null; setCustom(null); };
 
+  // 119 「C 部分动笔前看一眼」：从笔记页或词库页进，「返回」回到进来的那一页。
+  const partcFrom = useRef(AppState.NOTES);
+  const openPartCRef = useRef(() => {});
+  openPartCRef.current = () => { if (appState !== AppState.PARTC) partcFrom.current = appState; setAppState(AppState.PARTC); };
+  useEffect(() => onOpenPartC(() => openPartCRef.current()), []);
+
+  // 117 全局呼出快捷键（Windows）：跳到笔记页并让搜索框聚焦全选；本来就停在笔记页最前面时送回后台。
+  const summonRef = useRef<(wasFront: boolean) => void>(() => {});
+  const summonedRef = useRef(false); // 这次是快捷键叫出来的：Esc 也能送回后台
+  summonRef.current = wasFront => {
+    if (wasFront && appState === AppState.NOTES) { summonedRef.current = false; hideWindow(); return; }
+    if (ankiStatus === 'recording') return; // 正在录 Anki 片段，不打断
+    if (appState === AppState.PRACTICE) exitPractice();
+    setWatching(null); setReading(null); setListening(null); setPanel(null);
+    setAppState(AppState.NOTES);
+    summonedRef.current = true;
+    requestSearchFocus();
+  };
+  useEffect(() => (IS_WINDOWS ? startSummon(front => summonRef.current(front)) : undefined), []);
+  useEffect(() => { if (appState !== AppState.NOTES) summonedRef.current = false; }, [appState]);
+  useEffect(() => {
+    if (!IS_WINDOWS) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      // 有弹层时 Esc 留给弹层自己关。
+      if (e.key !== 'Escape' || !summonedRef.current || e.isComposing || document.querySelector('[role=dialog]')) return;
+      e.preventDefault(); // 搜索框默认会清空内容，这里要留着
+      summonedRef.current = false;
+      hideWindow();
+    };
+    const onBlur = () => { summonedRef.current = false; };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('blur', onBlur);
+    return () => { window.removeEventListener('keydown', onKey, true); window.removeEventListener('blur', onBlur); };
+  }, []);
+
   // "Next set" on the custom done overlay: same choices, from where this set ended.
   const nextSet = async () => {
     const c = customRef.current;
@@ -487,9 +527,11 @@ export default function App() {
     <Reader key={reading.record.id} record={reading.record} by={reading.by}
       onExit={n => { setReading(null); goHome(); setPanel({ record: reading.record, lm: reading.lm, read: n }); }} />
   ) : appState !== AppState.PRACTICE ? (
-    <Shell active={appState} onNav={setAppState} podcasts={!!PodcastPicker} hideAdd={appState === AppState.VOCAB || appState === AppState.COACH || (appState === homeRef.current && homeEmpty)} onAdd={() => { setAppState(appState === AppState.PODCASTS ? AppState.PODCASTS : AppState.UPLOAD); setAddAsked(true); }}>
+    <Shell active={appState} onNav={setAppState} podcasts={!!PodcastPicker} hideAdd={appState === AppState.NOTES || appState === AppState.PARTC || appState === AppState.VOCAB ||appState === AppState.COACH || (appState === homeRef.current && homeEmpty)} onAdd={() => { setAppState(appState === AppState.PODCASTS ? AppState.PODCASTS : AppState.UPLOAD); setAddAsked(true); }}>
       {appState === AppState.SETTINGS ? <Settings /> :
+       appState === AppState.NOTES ? <NotesPage onRecord={() => { requestOpenInbox(); setAppState(AppState.VOCAB); }} /> :
        appState === AppState.VOCAB ? <VocabPage /> :
+       appState === AppState.PARTC ? <PartCPage onBack={() => setAppState(partcFrom.current)} /> :
        appState === AppState.COACH ? <CoachPage /> :
        appState === AppState.LIBRARY ? <ReviewPage key="line" deck="line" /> :
        appState === AppState.PODCASTS && PodcastPicker ? (

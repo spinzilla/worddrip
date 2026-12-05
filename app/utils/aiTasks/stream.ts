@@ -246,7 +246,7 @@ async function runStream(req: StreamRequest, signal: AbortSignal, touch: () => v
 /** 报错转成给用户看的一句话（不带 API key）：ModelHttpError 和「模型返回…」「尚未配置…」原样，超时/断网换成固定说法。 */
 export function streamErrorText(error: unknown): string {
   if (error instanceof RequestCancelledError) return '已取消。';
-  if (error instanceof Error && (error.message.startsWith('模型返回') || error.message.startsWith('尚未配置') || error instanceof ModelHttpError)) return error.message;
+  if (error instanceof Error && (error.message.startsWith('模型返回') || error.message.startsWith('尚未配置') || error.message.startsWith('读取原图失败') || error instanceof ModelHttpError)) return error.message;
   if (error instanceof RequestTimeoutError || isRequestTimeout(error)) return '请求超时，请检查网络后重试。';
   return '连接模型失败，请检查网络、接口地址和密钥后重试。';
 }

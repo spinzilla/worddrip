@@ -59,6 +59,11 @@ rt { font-family: "PingFang SC", system-ui, sans-serif; font-size: 0.42em; font-
 /* Pressable: a touch lighter on hover. */
 /* 108：窄屏滑卡时藏起右下角悬浮按钮（DailyWordsCard 打开时给 html 加 data-hide-fabs） */
 @media (max-width: 767px) { html[data-hide-fabs] [data-fab] { display: none; } }
+/* 120：手机上（安卓或窄屏）AI 圆钮浮在答题弹层上面：弹层的底部操作栏右侧给它留出一列，不被压住。
+   圆钮右边距 0.75rem + 直径 2.75rem（见 AiPanel），这里留 4.25rem。 */
+html:has([data-testid="ai-toggle"][data-mode="mobile"]) .vocab-quiz-footer { padding-right: 4.25rem; }
+/* 120：底部的「识别完成」提示条比较宽，整条抬到 AI 圆钮（离底 5.75rem、直径 2.75rem）上方。 */
+html:has([data-testid="ai-toggle"][data-mode="mobile"]) .above-fab { bottom: calc(9.25rem + env(safe-area-inset-bottom, 0px)); }
 .press { transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease; }
 .press:hover:not(:disabled) { filter: brightness(.96); }
 .press:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -117,6 +122,11 @@ select option { background: var(--page); color: var(--ink); }
 .nav-quicknote-badge { display: inline-flex; align-items: center; gap: .25rem; margin-left: .25rem; border: 1px solid currentColor; border-radius: 9999px; padding: .125rem .375rem; font-size: 10px; line-height: 1; }
 .nav-quicknote-badge::before { content: '待整理'; }
 .nav-quicknote-badge::after { content: attr(data-badge); }
+/* 117：窄屏五项导航要一行放下，随手记角标只留数字。 */
+@media (max-width: 767px) {
+  .nav-quicknote-badge { margin-left: 0; padding: .125rem .3rem; }
+  .nav-quicknote-badge::before { content: none; }
+}
 
 /* 065 手机「＋」展开的小按钮：从下往上依次出现，约 150ms。 */
 @keyframes fab-item-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }

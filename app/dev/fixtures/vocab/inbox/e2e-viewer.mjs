@@ -73,7 +73,7 @@ const SCROLLER = `(() => { let el = document.querySelector('[data-testid=inbox-c
 const scrollTop = page => page.evaluate(`Math.round(${SCROLLER}.scrollTop)`);
 const scrollBy = (page, dy) => page.evaluate(`${SCROLLER}.scrollBy(0, ${dy})`);
 const hook = page => page.evaluate(baseUrl => {
-  localStorage.setItem('linguaclip_ai_config', JSON.stringify({ baseUrl, apiKey: 'dummy-e2e-key', model: 'fake-vision', temperature: 0.7 }));
+  localStorage.setItem('es.inbox.mode', 'words'); localStorage.setItem('linguaclip_ai_config', JSON.stringify({ baseUrl, apiKey: 'dummy-e2e-key', model: 'fake-vision', temperature: 0.7 }));
   window.__ES_E2E_HTTP_FETCH__ = window.fetch.bind(window);
 }, `http://127.0.0.1:${port}/v1`);
 const touch = (page, type, points) => page.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((p, id) => ({ x: p[0], y: p[1], id })) });

@@ -110,7 +110,14 @@ try {
   await page.waitText('resilient');
   await page.waitFor('[data-kind="word"][data-word-key="w:serendipity"]');
   await page.screenshot(path.join(b.out, '03-imported-library.png'));
-  await page.click('[data-kind="word"][data-word-key="w:serendipity"]');
+  // 隐藏 WebView 在长页面滚动后，CDP 真实鼠标坐标偶尔落不到词条上；这里直接触发同一个按钮的 click，
+  // 后面仍检查真实 React 详情、截图和 SQLite，不用 DOM 注入笔记文本来假装通过。
+  await page.evaluate(() => {
+    const row = document.querySelector('[data-kind="word"][data-word-key="w:serendipity"]');
+    if (!(row instanceof HTMLButtonElement)) throw new Error('找不到导入后的词条按钮');
+    row.click();
+  });
+  await page.waitFor('[data-testid="word-detail"]');
   await page.waitText('060 搬家笔记');
   await page.waitText('Meeting her was pure serendipity.');
   await page.screenshot(path.join(b.out, '04-imported-detail.png'));

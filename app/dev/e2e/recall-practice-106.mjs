@@ -50,7 +50,7 @@ const fakeServer = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ error: { message: 'fake batch failure' } }));
       return;
     }
-    reply(JSON.stringify({ items: items.map(({ id, target }) => ({ id, scenario: `用 ${target} 说说你这周写论文时遇到的一个小难题` })) }));
+    reply(JSON.stringify({ items: items.map(({ id, target }) => ({ id, scenario: `用 ${target} 说：下雨天公交晚点，上课差点迟到` })) }));
     return;
   }
   if (prompt.includes('Expression:')) {
@@ -227,7 +227,7 @@ try {
   assert.equal(fakeLog.filter(entry => entry.kind !== 'batch').length, 0, 'A：结果页出现时没有「写例句」等别的请求');
   assert.equal(await count(page, '[data-testid=practice-scenario-text]'), 3, 'A：每张卡 1 句场景');
   assert.equal(await count(page, '[data-testid=practice-input]'), 3, 'A：每张卡有输入框');
-  assert.match(await textOf(page, `${card('coherent')} [data-testid=practice-scenario-text]`), /用 coherent .*小难题/);
+  assert.match(await textOf(page, `${card('coherent')} [data-testid=practice-scenario-text]`), /用 coherent .*公交晚点/);
   assert.equal(await count(page, '[data-testid=practice-ref-sentence]'), 0, 'A：没点之前没有参考句');
   assert.equal(await count(page, '[data-testid=practice-ref-ask]'), 3, 'A：每张卡有「看个参考句」');
   pass('A：结果页只发了 1 个场景批量请求，每张卡有中文场景和输入框，没有自动例句');

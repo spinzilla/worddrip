@@ -8,6 +8,11 @@ import OwnCheckResult from './OwnCheckResult';
 import ExampleGenResult from './ExampleGenResult';
 import DefCheckResult from './DefCheckResult';
 import ExampleBatchResult from './ExampleBatchResult';
+import NoteAiResult from './NoteAiResult';
+import NoteCheckChat from './NoteCheckChat';
+import { NOTE_CHECK_KIND } from '../../utils/vocab/noteCheck';
+import { sendNoteCheck } from '../../utils/vocab/noteCheckTask';
+import { DIFF_NOTE_KIND, USAGE_TIP_KIND } from '../../utils/vocab/noteAi';
 import { SCENARIO_BATCH_KIND } from '../../utils/vocab/exampleBatch';
 import { EXAMPLE_CHECK_KIND } from '../../utils/vocab/ownCheckTask';
 import { EXAMPLE_GEN_KIND } from '../../utils/vocab/exampleGenTask';
@@ -16,8 +21,9 @@ import { WRITING_REVIEW_KIND, WRITING_TASK_KIND } from '../../utils/writing';
 import { WritingReviewTaskBlock, WritingTaskTaskBlock } from '../writing/WritingBlocks';
 
 // 有结构化结果块的任务（093）：判句、AI 给例句、帮看释义；096 加上写作出题、写作批改。这类任务不显示模型的原始对话，不接追问。
-const STRUCTURED_KINDS = new Set<string>([EXAMPLE_CHECK_KIND, EXAMPLE_GEN_KIND, SCENARIO_BATCH_KIND, DEF_CHECK_KIND, WRITING_TASK_KIND, WRITING_REVIEW_KIND]);
+const STRUCTURED_KINDS = new Set<string>([EXAMPLE_CHECK_KIND, EXAMPLE_GEN_KIND, SCENARIO_BATCH_KIND, DEF_CHECK_KIND, WRITING_TASK_KIND, WRITING_REVIEW_KIND, USAGE_TIP_KIND, DIFF_NOTE_KIND]);
 const structuredBody = (kind: string, task: AiTask) => {
+  if (kind === USAGE_TIP_KIND || kind === DIFF_NOTE_KIND) return <NoteAiResult task={task} />;
   if (kind === EXAMPLE_CHECK_KIND) return <OwnCheckResult task={task} showOriginal />;
   if (kind === EXAMPLE_GEN_KIND) return <ExampleGenResult task={task} />;
   if (kind === SCENARIO_BATCH_KIND) return <ExampleBatchResult task={task} />;
@@ -118,11 +124,13 @@ function TaskDetail({ task, ready }: { task: AiTask; ready: boolean }) {
   // 结构化任务（判句、给例句、帮看释义）不接追问（追问会让回复不再是 JSON）。
   const structuredKind = STRUCTURED_KINDS.has(task.source.kind) ? task.source.kind : null;
   const checkTask = structuredKind !== null;
+  // 124：和 AI 核对笔记——能追问，每条回复带改动卡片；打字用小窗底部的输入框。
+  const noteChat = task.source.kind === NOTE_CHECK_KIND;
   const parseFailed = !!(task.result as { error?: unknown } | undefined)?.error;
 
   // 展开时把「接着追问」输入框滚到可见区（半屏抽屉里它常在列表底下）。
   useEffect(() => {
-    if (!checkTask) formRef.current?.scrollIntoView({ block: 'nearest' });
+    if (!checkTask && !noteChat) formRef.current?.scrollIntoView({ block: 'nearest' });
   }, [task.id, checkTask]);
   // 结构化任务：结果块（判定 + 按钮）在列表底下，展开或出结果时把它的底边（按钮）滚到可见区。
   const checkRef = useRef<HTMLDivElement>(null);
@@ -151,7 +159,8 @@ function TaskDetail({ task, ready }: { task: AiTask; ready: boolean }) {
 
   return (
     <div className="px-3 pb-3" data-testid="ai-task-detail">
-      {!checkTask && <div ref={boxRef} onScroll={onScroll} data-testid="ai-task-scroll" className="max-h-[min(42vh,16rem)] min-h-0 overflow-y-auto overscroll-contain pr-1">
+      {noteChat && <NoteCheckChat task={task} ready={ready} thinking={(text, running) => <Thinking text={text} live={running} />} />}
+      {!checkTask && !noteChat && <div ref={boxRef} onScroll={onScroll} data-testid="ai-task-scroll" className="max-h-[min(42vh,16rem)] min-h-0 overflow-y-auto overscroll-contain pr-1">
         {task.messages.map((message, index) => {
           const isLastAssistant = message.role === 'assistant' && index === task.messages.length - 1;
           return message.role === 'user' ? (
@@ -205,7 +214,7 @@ function TaskDetail({ task, ready }: { task: AiTask; ready: boolean }) {
           </button>
         )}
       </div>
-      {!checkTask && (
+      {!checkTask && !noteChat && (
         <>
           <form ref={formRef} className="mt-2 flex items-end gap-1.5" onSubmit={event => { event.preventDefault(); submit(); }}>
             <input value={followUp} onChange={event => setFollowUp(event.target.value)} disabled={live || !ready}
@@ -223,8 +232,10 @@ function TaskDetail({ task, ready }: { task: AiTask; ready: boolean }) {
 
 function TaskRow({ task, open, onToggle, now, ready }: { task: AiTask; open: boolean; onToggle: () => void; now: number; ready: boolean }) {
   const t = useT();
-  const state = t(`ai.${task.status}` as 'ai.done');
-  const elapsed = elapsedOf(task, now);
+  // 124：还没说话的核对对话，不显示「完成」和用时。
+  const silent = task.messages.length === 0;
+  const state = silent ? '等你说' : t(`ai.${task.status}` as 'ai.done');
+  const elapsed = silent ? null : elapsedOf(task, now);
   return (
     <li className="border-b border-line last:border-b-0" data-testid="ai-task" data-task-id={task.id} data-status={task.status} data-open={open ? '1' : '0'}>
       <button type="button" onClick={onToggle} aria-expanded={open} data-testid="ai-task-head"
@@ -250,7 +261,12 @@ function PanelBody({ header, ready, active }: { header: React.ReactNode; ready: 
   const [question, setQuestion] = useState('');
   const [problem, setProblem] = useState('');
   const now = useNow(active && tasks.some(isLive));
-  const word = context.word && context.epoch !== dismissedEpoch ? context.word : null; // 换了页面，上一次点的 × 就作废
+  // 124：展开的是「核对笔记」对话时，底部输入框就接着这个对话说。
+  const chat = tasks.find(task => task.id === openId && task.source.kind === NOTE_CHECK_KIND) ?? null;
+  const chatBusy = !!chat && isLive(chat);
+  const word = !chat && context.word && context.epoch !== dismissedEpoch ? context.word : null; // 换了页面，上一次点的 × 就作废
+  const sending = useRef(false);
+  useEffect(() => { setProblem(''); }, [openId]);
 
   // 打开时默认展开最新一条；用户自己点开合之后不再替他选。
   const userChose = useRef(false);
@@ -260,6 +276,13 @@ function PanelBody({ header, ready, active }: { header: React.ReactNode; ready: 
   const ask = () => {
     const text = question.trim();
     if (!text || !ready) return;
+    if (chat) {
+      if (chatBusy || sending.current) return;
+      sending.current = true;
+      userChose.current = true;
+      void sendNoteCheck(chat.id, text).then(reason => { sending.current = false; setProblem(reason); if (!reason) setQuestion(''); });
+      return;
+    }
     const title = word ? `${word}：${text}` : text;
     const outcome = aiTasks.create({
       title: title.length > 40 ? `${title.slice(0, 40)}…` : title,
@@ -305,13 +328,22 @@ function PanelBody({ header, ready, active }: { header: React.ReactNode; ready: 
             </span>
           </div>
         )}
+        {chat && (
+          <div className="mb-2 flex items-center gap-1">
+            <span data-testid="check-chip" className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-accent-soft py-0.5 pl-2.5 pr-1 text-xs text-accent">
+              <span className="truncate">接着说：{chat.title}</span>
+              <button type="button" onClick={() => { userChose.current = true; setOpenId(null); }} aria-label="退出这个核对对话，改为直接问" data-testid="check-chip-clear"
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full hover:bg-accent/10"><X size={12} /></button>
+            </span>
+          </div>
+        )}
         <form className="flex items-end gap-1.5" onSubmit={event => { event.preventDefault(); ask(); }}>
           <textarea value={question} onChange={event => setQuestion(event.target.value)} rows={2} disabled={!ready}
-            placeholder={ready ? t('ai.ask') : t('ai.noModel')} aria-label={t('ai.ask')} data-testid="ai-ask-input"
+            placeholder={!ready ? t('ai.noModel') : chat ? '告诉 AI 哪里认错了…' : t('ai.ask')} aria-label={chat ? '告诉 AI 哪里认错了' : t('ai.ask')} data-testid="ai-ask-input"
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); ask(); } }}
             className="min-w-0 flex-1 resize-none rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink placeholder:text-faint disabled:opacity-60" />
           {/* 108：按下时不让输入框失焦（键盘收起会让按钮位移，第一下点空），手机上按钮放大到 44px */}
-          <button type="submit" disabled={!ready || !question.trim()} aria-label={t('ai.send')} data-testid="ai-ask-send" onMouseDown={sendMobile ? event => event.preventDefault() : undefined}
+          <button type="submit" disabled={!ready || !question.trim() || chatBusy} aria-label={t('ai.send')} data-testid="ai-ask-send" onMouseDown={sendMobile ? event => event.preventDefault() : undefined}
             className={`press inline-flex shrink-0 items-center justify-center rounded-full bg-ink text-white ${sendMobile ? 'h-11 w-11' : 'h-9 w-9'}`}><ArrowUp size={16} /></button>
         </form>
         {!ready && <p data-testid="ai-no-model" className="mt-1.5 text-xs text-clay">{t('ai.noModel')}</p>}

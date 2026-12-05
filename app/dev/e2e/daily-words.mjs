@@ -39,7 +39,7 @@ async function drag(dx, dy) {
   await mouse('mouseReleased', box.x + dx, box.y + dy);
 }
 const dbRows = async table => { const db = await openDb(session); try { return queryRows(db, table); } finally { db.close(); } };
-const openVocab = async mobile => { if (mobile) await page.click('nav button:first-child'); else await page.clickText('词库'); await page.waitFor('[data-testid=daily-card]'); };
+const openVocab = async mobile => { if (mobile) await page.click('header nav button:nth-child(2)'); else await page.clickText('词库'); await page.waitFor('[data-testid=daily-card]'); };
 
 try {
   session = await start({ port: 9381, runId: `081-daily-${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}` });
@@ -187,16 +187,18 @@ try {
     await sleep(500);
     o = await overflow();
     assert.ok(o.html <= o.view && o.main <= 0, `手机 ${scale}% 背面横向溢出：${JSON.stringify(o)}`);
-    // 把卡片底部滚到屏幕底：最下面一行（撤销 / 提示）要完全在浮动「+」上方，不被压住
+    // 把卡片底部滚到屏幕底：108 起滑卡时右下角浮钮整个藏起来；最下面一行（撤销 / 以后再说）要在屏幕里、点得到
     await page.evaluate(() => document.querySelector('[data-testid=daily-card]').scrollIntoView({ block: 'end' }));
     await sleep(300);
-    const gap = await page.evaluate(() => {
-      const fab = document.querySelector('[data-testid=vocab-fab-toggle]').getBoundingClientRect();
-      const undo = document.querySelector('[data-testid=daily-undo]').getBoundingClientRect();
-      const later = document.querySelector('[data-testid=daily-later]').getBoundingClientRect();
-      return { fabTop: fab.top, undoBottom: undo.bottom, laterBottom: later.bottom };
-    });
-    assert.ok(gap.undoBottom <= gap.fabTop && gap.laterBottom <= gap.fabTop, `手机 ${scale}% 浮动「+」压住了卡片：${JSON.stringify(gap)}`);
+    const bottom = await page.evaluate(() => ({
+      fabs: [...document.querySelectorAll('[data-fab]')].filter(e => e.getBoundingClientRect().height > 0).length,
+      blocked: ['daily-undo', 'daily-later'].filter(id => {
+        const e = document.querySelector(`[data-testid=${id}]`);
+        const r = e.getBoundingClientRect();
+        return !(r.bottom <= innerHeight && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)));
+      }),
+    }));
+    assert.deepEqual(bottom, { fabs: 0, blocked: [] }, `手机 ${scale}% 卡片底部被挡：${JSON.stringify(bottom)}`);
     await shot(`08-mobile-back-${scale}.png`);
   }
   // 手机上点按钮收下 + 撤销

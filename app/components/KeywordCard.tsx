@@ -166,7 +166,7 @@ export const KeywordModal: React.FC<{ record: VideoRecord; data: Keywords; onClo
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-30 bg-black/40 flex items-center justify-center p-4 fade-in" onClick={onClose}>
+    <div className="fixed inset-0 z-[86] bg-black/40 flex items-center justify-center p-4 fade-in" onClick={onClose}>
       <Card className="w-full max-w-lg p-6 flex flex-col gap-4 shadow-lift max-h-[85vh]" role="dialog" aria-modal="true" aria-label={t('keywords.title')} onClick={e => e.stopPropagation()}>
         <div>
           <h3 className="text-xl font-semibold leading-tight">{t('keywords.title')}</h3>

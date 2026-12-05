@@ -1,4 +1,7 @@
 import type { BrowseData, BrowseDefinition, BrowseExample, BrowseReviewWord, BrowseSelfCheck, BrowseUpgrade, VerificationStatus, VocabNote } from './types';
+import { chineseOf, emptyNoteStruct, lookupNotes } from './noteView';
+import type { NoteLookup, NoteStruct } from './noteView';
+import { baseForms, hasCjk, normalizeText, sameWordForm } from './text';
 
 /**
  * 029 查词界面的数据整理与搜索（纯函数，不碰数据库，不改输入）。
@@ -11,51 +14,7 @@ import type { BrowseData, BrowseDefinition, BrowseExample, BrowseReviewWord, Bro
 
 // ---------- 文本规范化 ----------
 
-/** 查询规范化：去首尾空白、转小写、多个空白合一、弯引号转直引号。 */
-export function normalizeText(text: string): string {
-  return text.replace(/\*\*/g, '').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
-}
-
-const CJK = /[㐀-鿿]/;
-export const hasCjk = (text: string) => CJK.test(text);
-
-/** 一个英文词可能的原形（只做常见的规则变化，宁可少认，不乱认）。 */
-export function baseForms(token: string): Set<string> {
-  const t = token.toLowerCase();
-  const forms = new Set<string>([t]);
-  const add = (form: string) => { if (form.length >= 2) forms.add(form); };
-  const undouble = (stem: string) => {
-    if (stem.length >= 3 && stem[stem.length - 1] === stem[stem.length - 2] && !/[aeiouls]/.test(stem[stem.length - 1])) add(stem.slice(0, -1));
-  };
-  if (t.length < 4) return forms;
-  if (t.endsWith('ies')) add(`${t.slice(0, -3)}y`);
-  if (t.endsWith('es')) add(t.slice(0, -2));
-  if (t.endsWith('s') && !t.endsWith('ss') && !t.endsWith('us') && !t.endsWith('is')) add(t.slice(0, -1));
-  if (t.endsWith('ied')) add(`${t.slice(0, -3)}y`);
-  if (t.endsWith('ed')) {
-    add(t.slice(0, -2));
-    add(t.slice(0, -1));
-    undouble(t.slice(0, -2));
-  }
-  if (t.endsWith('ing') && t.length >= 5) {
-    add(t.slice(0, -3));
-    add(`${t.slice(0, -3)}e`);
-    undouble(t.slice(0, -3));
-  }
-  if (t.endsWith('ly') && t.length >= 5) add(t.slice(0, -2));
-  return forms;
-}
-
-/** 词目和查询是不是同一个词的不同形式（逐词比较，词数必须相同）。 */
-export function sameWordForm(head: string, query: string): boolean {
-  const a = normalizeText(head).split(' ');
-  const b = normalizeText(query).split(' ');
-  if (a.length !== b.length || a.join('') === '') return false;
-  return a.every((word, index) => {
-    const other = b[index];
-    return word === other || baseForms(other).has(word) || baseForms(word).has(other);
-  });
-}
+export { baseForms, hasCjk, normalizeText, sameWordForm };
 
 const includes = (text: string, q: string) => normalizeText(text).includes(q);
 
@@ -273,6 +232,8 @@ export interface Library {
   upgradesByCandidate: Map<string, string[]>;
   /** 040：归一化的词 → 用户笔记（新的在前）。复习词和升级候选词共用同一组。 */
   notesByKey: Map<string, VocabNote[]>;
+  /** 116：笔记里整理出的知识点和词与词的关系。 */
+  struct: NoteStruct;
 }
 
 export const wordKey = (word: string) => `w:${normalizeText(word)}`;
@@ -298,7 +259,7 @@ function mergeDefinitions(entries: BrowseReviewWord[]): BrowseDefinition[] {
 }
 
 /** notesByKey 由 notes.ts 的 groupNotes 生成（键 = normalizeText(词)）；不传就是没有笔记。 */
-export function buildLibrary(data: BrowseData, notesByKey: Map<string, VocabNote[]> = new Map()): Library {
+export function buildLibrary(data: BrowseData, notesByKey: Map<string, VocabNote[]> = new Map(), struct: NoteStruct = emptyNoteStruct()): Library {
   const byWord = new Map<string, BrowseReviewWord[]>();
   for (const entry of data.reviewWords) {
     const key = wordKey(entry.word);
@@ -336,6 +297,7 @@ export function buildLibrary(data: BrowseData, notesByKey: Map<string, VocabNote
     upgradeById: new Map(upgrades.map(group => [group.item.id, group])),
     upgradesByCandidate,
     notesByKey,
+    struct,
   };
 }
 
@@ -364,9 +326,11 @@ export function wordForCandidate(library: Library, name: string): WordGroup | un
 
 // ---------- 搜索与排序 ----------
 
-export type HitKind = 'word' | 'upgrade' | 'selfCheck';
+export type HitKind = 'lookup' | 'word' | 'upgrade' | 'selfCheck';
 
 export type Hit =
+  /** 116「想说 X 时，你记过」：永远排第一；hidden = 为了不重复而从下面列表里拿掉的条数。 */
+  | { kind: 'lookup'; id: string; score: number; reason: string; lookup: NoteLookup; hidden: number }
   | { kind: 'word'; id: string; score: number; reason: string; word: WordGroup }
   | { kind: 'upgrade'; id: string; score: number; reason: string; upgrade: UpgradeGroup }
   | { kind: 'selfCheck'; id: string; score: number; reason: string; selfCheck: BrowseSelfCheck };
@@ -386,6 +350,8 @@ export interface SearchOptions {
   verification?: VerificationStatus | '全部';
   /** 040：只看记过笔记的词。 */
   notes?: NoteFilter;
+  /** 116：默认显示「你记过」块。调用方不显示它时传 false，块里的词改作普通结果列出。 */
+  noteBlock?: boolean;
 }
 
 export type NoteFilter = 'all' | 'has';
@@ -468,15 +434,17 @@ function wordPasses(group: WordGroup, options: SearchOptions, library: Pick<Libr
   );
 }
 
-const KIND_ORDER: Record<HitKind, number> = { word: 0, upgrade: 1, selfCheck: 2 };
+const KIND_ORDER: Record<HitKind, number> = { lookup: -1, word: 0, upgrade: 1, selfCheck: 2 };
 
 function headOf(hit: Hit): string {
+  if (hit.kind === 'lookup') return '';
   if (hit.kind === 'word') return normalizeText(hit.word.word);
   if (hit.kind === 'upgrade') return normalizeText(hit.upgrade.item.plain);
   return normalizeText(hit.selfCheck.text);
 }
 
 function ordOf(hit: Hit): number {
+  if (hit.kind === 'lookup') return 0;
   if (hit.kind === 'word') return hit.word.entries[0].ord;
   if (hit.kind === 'upgrade') return hit.upgrade.item.ord;
   return hit.selfCheck.ord;
@@ -543,7 +511,7 @@ export function searchLibrary(library: Library, query: string, options: SearchOp
   const wordScores = new Map<string, Scored>();
   for (const word of library.words) {
     if (!wordPasses(word, options, library)) continue;
-    const scored = scoreWord(word, q, query.trim(), notesForWord(library, word.word));
+    const scored = best(scoreWord(word, q, query.trim(), notesForWord(library, word.word)), scoreNoteItem(library, word.word, q, query.trim()));
     if (scored.score > 0) {
       wordScores.set(word.key, scored);
       hits.push({ kind: 'word', id: word.key, score: scored.score, reason: scored.reason, word });
@@ -567,7 +535,60 @@ export function searchLibrary(library: Library, query: string, options: SearchOp
       if (includes(item.text, q)) hits.push({ kind: 'selfCheck', id: item.id, score: 35, reason: '', selfCheck: item });
     }
   }
-  return hits.sort((a, b) => compareHits(a, b, sort));
+  const sorted = hits.sort((a, b) => compareHits(a, b, sort));
+  // 筛选开着时是在挑复习词，不插「你记过」块。
+  if (filtered || notesOnly) return sorted;
+  const lookup = lookupNotes(library.struct, query, word => library.wordByKey.get(wordKey(word))?.gloss ?? '');
+  if (!lookup) return sorted;
+  if (options.noteBlock === false) return withLookupRows(library, sorted, lookup).sort((a, b) => compareHits(a, b, sort));
+  return withLookup(sorted, lookup);
+}
+
+/** 不显示「你记过」块时：块里本该有、普通搜索又没命中的词，补成普通词条；已命中的原样保留。 */
+function withLookupRows(library: Library, hits: Hit[], lookup: NoteLookup): Hit[] {
+  const rows = [...hits];
+  const listed = new Set(hits.filter(hit => hit.kind === 'word').map(hit => hit.id));
+  const add = (name: string, score: number, reason: string) => {
+    const word = library.wordByKey.get(wordKey(name));
+    if (!word || listed.has(word.key)) return;
+    listed.add(word.key);
+    rows.push({ kind: 'word', id: word.key, score, reason, word });
+  };
+  for (const item of lookup.upgrades) add(item.word, 69, `想说「${lookup.query}」时，你记过`);
+  for (const item of lookup.confusable) add(item.word, 34, `≠ ${lookup.query}${item.chinese ? `，是${item.chinese}` : ''}`);
+  return rows;
+}
+
+/** 笔记条目自己的中文 / 英文释义也能搜到词（词库里本来就有的词，释义里未必带笔记写的意思）。 */
+function scoreNoteItem(library: Pick<Library, 'struct'>, word: string, q: string, raw: string): Scored {
+  const item = library.struct.itemByKey.get(normalizeText(word));
+  if (!item) return NONE;
+  const zh = chineseOf(item);
+  if (zh && includes(zh, q)) return { score: 68, reason: `笔记：${snippet(zh, raw)}` };
+  const en = [item.glossEn, ...item.senses.map(s => s.gloss_en)].filter(Boolean).join('; ');
+  if (q.length >= 3 && en && includes(en, q)) return { score: 53, reason: `笔记释义：${snippet(en, raw)}` };
+  return NONE;
+}
+
+/** 把「你记过」块放最前面；同一个词只出现一次（以笔记为准）：下面的词条去掉，升级对照里去掉重复的候选。 */
+function withLookup(hits: Hit[], lookup: NoteLookup): Hit[] {
+  const shown = new Set([...lookup.upgrades, ...lookup.confusable].map(x => x.key));
+  let hidden = 0;
+  const rest: Hit[] = [];
+  for (const hit of hits) {
+    if (hit.kind === 'word' && shown.has(normalizeText(hit.word.word))) { hidden += 1; continue; }
+    if (hit.kind === 'upgrade') {
+      const candidates = hit.upgrade.candidates.filter(c => !shown.has(normalizeText(c.name)));
+      if (candidates.length === 0) { hidden += 1; continue; }
+      if (candidates.length < hit.upgrade.candidates.length) {
+        const reasonShown = hit.upgrade.candidates.some(c => shown.has(normalizeText(c.name)) && hit.reason.includes(c.name));
+        rest.push({ ...hit, reason: reasonShown ? '' : hit.reason, upgrade: { ...hit.upgrade, candidates } });
+        continue;
+      }
+    }
+    rest.push(hit);
+  }
+  return [{ kind: 'lookup', id: 'note-lookup', score: 1000, reason: '', lookup, hidden }, ...rest];
 }
 
 // ---------- 按期回看 ----------

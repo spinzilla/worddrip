@@ -1,0 +1,34 @@
+/* 119 C 部分页的打印样式：只在这一页开着时生效（<html class="es-print-partc">）。
+   应用平时是「整窗固定、中间滚动」，打印时要把高度和滚动都放开，否则只印得出一屏。 */
+@media print {
+  html.es-print-partc,
+  html.es-print-partc body,
+  html.es-print-partc #root,
+  html.es-print-partc #root > div:first-child,
+  html.es-print-partc main {
+    display: block !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  /* 电脑宽屏时应用为右侧 AI 小窗让出的边距，打印时收回，纸面用满 */
+  html.es-print-partc #root { padding-right: 0 !important; transition: none !important; }
+  /* 导航、浮层、小窗和按钮都不印 */
+  html.es-print-partc body > :not(#root),
+  html.es-print-partc #root > :not(:first-child),
+  html.es-print-partc #root > div:first-child > :not(main),
+  html.es-print-partc [data-no-print] {
+    display: none !important;
+  }
+  html.es-print-partc main > div {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+  html.es-print-partc .partc-columns { display: block !important; }
+  html.es-print-partc .partc-block { margin-bottom: 10px; border-radius: 6px; }
+  html.es-print-partc .partc-empty { display: none; }
+  html.es-print-partc .partc-keep { break-inside: avoid; }
+  html.es-print-partc .partc-heading,
+  html.es-print-partc .partc h2 { break-after: avoid; }
+}

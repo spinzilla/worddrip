@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Play, RefreshCw, Sparkles } from 'lucide-react';
-import { vocabApi } from '../../utils/vocab/api';
+import { noteStructApi, vocabApi } from '../../utils/vocab/api';
 import { createLatestGate } from '../../utils/vocab/browse';
 import {
   ALL_ISSUES,
-  FIRST_TEST_LIMIT,
   NO_ISSUE,
   defaultIssue,
   firstTestBatch,
@@ -16,6 +15,7 @@ import type { RecallRound } from '../../utils/vocab/recall';
 import { prepareRecheck } from '../../utils/vocab/recheck';
 import type { RecheckOutcome } from '../../utils/vocab/recheck';
 import { consumePendingRecallQuestion, prepareCachedRecallRound } from '../../utils/vocab/recallCache';
+import { attachReverseRecallData } from '../../utils/vocab/reverseRecall';
 import { hasQuestionModel, requestModelQuestions, requestUsageTasks, usageMixEnabled } from '../../utils/vocab/recallModel';
 import type { BrowseReviewWord } from '../../utils/vocab/types';
 import RecallReview from './RecallReview';
@@ -55,6 +55,7 @@ export default function FirstTestPanel({ refreshKey }: Props) {
   const tokenRef = useRef(0);
   const flaggedRef = useRef<Set<string>>(new Set());
   const recheckUsedRef = useRef<Set<string>>(new Set());
+  const recallQueueRef = useRef<BrowseReviewWord[]>([]);
   const openRef = useRef(false);
   openRef.current = mode !== null;
 
@@ -117,14 +118,20 @@ export default function FirstTestPanel({ refreshKey }: Props) {
     setModelOn(modelOnNow);
     setBatchRemaining(batch.remaining);
     recheckUsedRef.current = new Set();
+    recallQueueRef.current = batch.queue;
     vocabApi.flaggedSurfaces()
       .then(flagged => {
         const exclude = new Set(flagged.map(entry => surfaceKey(entry.wordId, entry.detail)));
         flaggedRef.current = exclude;
-        return prepareCachedRecallRound(batch.queue, {
+        return noteStructApi.list().catch(() => ({ items: [], groups: [] })).then(notes => ({ exclude, notes }));
+      })
+      .then(({ exclude, notes }) => {
+        const reviewQueue = attachReverseRecallData(batch.queue, notes);
+        recallQueueRef.current = reviewQueue;
+        return prepareCachedRecallRound(reviewQueue, {
           generate,
           exclude,
-          limit: FIRST_TEST_LIMIT,
+          limit: batch.limit,
           noun: '新词',
           // 038：首考同样混入改写/造句题；没配模型时只出填空并说明原因。
           mix: usageMixEnabled(),
@@ -161,12 +168,13 @@ export default function FirstTestPanel({ refreshKey }: Props) {
 
   // 107：复检优先出造句题；没配 AI 或出题失败回退到填空，note 里写原因。
   const makeRecheck = useCallback(async (wordId: string, usedSurface: string): Promise<RecheckOutcome> => {
-    const word = batch.queue.find(entry => entry.id === wordId);
+    const word = recallQueueRef.current.find(entry => entry.id === wordId) ?? batch.queue.find(entry => entry.id === wordId);
     if (!word) return '找不到这个词，无法换语境。';
-    const exclude = new Set([...flaggedRef.current, ...recheckUsedRef.current, surfaceKey(wordId, usedSurface)]);
+    const used = new Set([...recheckUsedRef.current, surfaceKey(wordId, usedSurface)]);
     const modelOn = hasQuestionModel();
     const outcome = await prepareRecheck(word, {
-      generate: modelOn ? requestModelQuestions : null, generateUsage: modelOn && usageMixEnabled() ? requestUsageTasks : null, exclude, noun: '新词',
+      generate: modelOn ? requestModelQuestions : null, generateUsage: modelOn && usageMixEnabled() ? requestUsageTasks : null,
+      exclude: flaggedRef.current, used, noun: '新词',
     });
     if (typeof outcome !== 'string') recheckUsedRef.current.add(surfaceKey(wordId, surfaceOf(outcome.question)));
     return outcome;
@@ -244,7 +252,7 @@ export default function FirstTestPanel({ refreshKey }: Props) {
             </button>
           </div>
           <p className="vocab-wrap mt-2 text-xs text-mute" data-testid="first-test-hint">
-            每次 {FIRST_TEST_LIMIT} 个，按期内原顺序；没有可出题数据的跳过并计数。本范围还有 {chosenTotal} 个新词待首考。
+            每次最多 {batch.limit} 个，按期内原顺序；没有可出题数据的跳过并计数。本范围还有 {chosenTotal} 个新词待首考。
           </p>
           {!loading && total === 0 && (
             <p className="mt-3 rounded-xl bg-page p-3 text-sm text-mute" data-testid="first-test-empty">
@@ -269,6 +277,7 @@ export default function FirstTestPanel({ refreshKey }: Props) {
           onExit={exit}
           variant="first"
           remaining={batchRemaining}
+          batchLimit={batch.limit}
           previewed={previewed}
         />
       )}

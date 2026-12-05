@@ -347,7 +347,7 @@ const ReviewSession: React.FC<{ cards: ReviewCard[]; onClose: () => void; onFini
   const hidden = done || path === null || front0;
 
   return (
-    <div ref={rootRef} onKeyDown={e => e.stopPropagation()} className="fixed inset-0 z-50 bg-black flex flex-col fade-in" data-testid="review-session">
+    <div ref={rootRef} onKeyDown={e => e.stopPropagation()} className="fixed inset-0 z-[88] bg-black flex flex-col fade-in" data-testid="review-session">
       {/* Same room as practice: the clip on top, a white sheet from below. */}
       <div className="relative min-h-0 flex items-center justify-center" style={{ flex: isWord && turned ? '45 1 0' : '60 1 0' }}>
         {clip.video(`block w-full h-full object-contain ${hidden ? 'invisible' : ''}`)}
@@ -460,7 +460,7 @@ const ReviewSession: React.FC<{ cards: ReviewCard[]; onClose: () => void; onFini
           <button type="button" onClick={e => { e.currentTarget.blur(); unmaster(); }} className="press h-7 px-3 rounded-full bg-white/15 font-medium">{t('review.undo')}</button>
         </div>
       )}
-      {defOpen && <DefinitionPanel key={def.word} def={def} onClose={closeDef} onExplain={explain} onKeepWord={keepWord}
+      {defOpen && <DefinitionPanel zIndex={40} key={def.word} def={def} onClose={closeDef} onExplain={explain} onKeepWord={keepWord}
         vocab={{ source: isWord ? '单词复习' : '句子复习' }}
         say={card && source ? { videoId: card.videoId, text: card.text, start: card.start, end: card.end, source } : null} />}
     </div>

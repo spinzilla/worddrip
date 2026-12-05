@@ -69,6 +69,7 @@ export function recallWordFingerprint(word: QuestionWord): string {
       chinese: definition.chinese,
       examples: definition.examples.map(example => example.sentence),
     })),
+    reverseRecall: word.reverseRecall ?? null,
   });
 }
 
@@ -108,7 +109,8 @@ export async function prepareCachedRecallRound(
       && entry.fingerprint === recallWordFingerprint(word)
       && question?.wordId === word.id
       && Array.isArray(question.answers)
-      && !(options.exclude?.has(surfaceKey(word.id, surfaceOf(question))));
+      && !(options.exclude?.has(surfaceKey(word.id, surfaceOf(question))))
+      && !(options.used?.has(surfaceKey(word.id, surfaceOf(question))));
     if (usable) valid.set(word.id, question);
     else { delete cache[word.id]; changed = true; }
   }

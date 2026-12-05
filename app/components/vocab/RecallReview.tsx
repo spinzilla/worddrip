@@ -10,6 +10,7 @@ import { notifyVocabChanged } from '../../utils/vocab/manualAdd';
 import { useLang } from '../../utils/i18n';
 import { splitScreens, surfaceOf } from '../../utils/vocab/recall';
 import type { RecallQuestion, RecallRound } from '../../utils/vocab/recall';
+import { judgeReverseRecall } from '../../utils/vocab/recallModel';
 import { groupNotes, noteKey, removeNote, upsertNote } from '../../utils/vocab/notes';
 import type { ReviewSubmitResult, VocabNote } from '../../utils/vocab/types';
 import Lookable from '../Lookable';
@@ -81,18 +82,22 @@ interface Props {
   variant?: 'review' | 'first';
   /** 覆盖「还有 N 个没轮到」里的 N；首考传本批选取后剩下的新词数。 */
   remaining?: number;
+  /** 118：首考结果里显示当前批次上限（笔记词可到 15）。 */
+  batchLimit?: number;
   /** 047：首考预习时看过释义的词；到期复习不传。 */
   previewed?: ReadonlySet<string>;
 }
 
 /** 题型标签（038）：填空再按单词/短语/句型细分；改写、造句单独标。 */
 function formatLabel(question: RecallQuestion): string {
+  if (question.format === 'reverse') return '反向回想';
   if (question.format === 'paraphrase') return '改写';
   if (question.format === 'compose') return '造句';
   return question.kind === 'recall' ? '填空 · 单词' : question.kind === 'rewrite' ? '填空 · 短语' : '句型';
 }
 
 function sourceLabel(question: RecallQuestion): string {
+  if (question.format === 'reverse') return '我的笔记';
   if (question.task) return 'AI 出题';
   if (question.source === 'model') return 'AI 语境句';
   if (question.source === 'definition') return '仅释义';
@@ -116,15 +121,17 @@ function QuestionFace({ question, label, number, reveal, chineseOpen = false }: 
         <span className="vocab-q-tag" data-testid="recall-format">{formatLabel(question)}</span>
         <span className="vocab-q-tag" data-testid="recall-source">{sourceLabel(question)}</span>
       </div>
-      <div className="vocab-q-meaning">
+      <div className="vocab-q-meaning" data-testid={question.format === 'reverse' ? 'reverse-recall-face' : undefined}>
         <div className="vocab-q-label">
-          <span>英文释义</span>
+          <span>{question.format === 'reverse' ? '原说法' : '英文释义'}</span>
           {question.pos && <span className="vocab-q-pos">{question.pos}</span>}
           {question.meaningOrigin === 'model' && <span className="vocab-q-tag">AI 释义</span>}
         </div>
         <p className="vocab-q-meaning-text vocab-wrap" data-testid="recall-meaning">{question.meaning}</p>
+        {question.format === 'reverse' && question.chinese && <p className="mt-1 text-sm text-mute" data-testid="reverse-recall-chinese">中文：{question.chinese}</p>}
+        {question.format === 'reverse' && <p className="mt-2 text-xs text-mute">写出你笔记里想换上去的词</p>}
       </div>
-      {question.task ? (
+      {question.format === 'reverse' ? null : question.task ? (
         <TaskFace question={question} task={question.task} />
       ) : question.context ? (
         <div className="vocab-q-sentence-box">
@@ -251,12 +258,24 @@ function GradeDetail({ grade, correct, written, answer, reference }: { grade: Gr
   );
 }
 
+function ReverseAnswerDetail({ question }: { question: RecallQuestion }) {
+  const reverse = question.reverseRecall;
+  if (!reverse) return null;
+  return (
+    <div className="mt-2 rounded-xl border border-line bg-page p-3 text-sm" data-testid="reverse-recall-detail">
+      <p><span className="text-mute">笔记里的升级词：</span><strong className="vocab-q-answer-word" data-testid="reverse-recall-target">{question.target}</strong></p>
+      <p className="mt-1 vocab-wrap"><span className="text-mute">整组：</span>{reverse.groupWords.join(' · ')}</p>
+      {reverse.usageTip && <p className="mt-1 vocab-wrap"><span className="text-mute">替换提醒：</span>{reverse.usageTip}</p>}
+    </div>
+  );
+}
+
 /**
  * 到期复习（030 出题 + 031 判分）。
  * 提交一屏后先逐题判分（不写库），用户可以改判笔误、标「这题出错了」；
  * 点「保存并下一屏」时才把没标出错的题写回复习库。最后一屏之后给逐题结果表，答错的词可以换语境复检。
  */
-export default function RecallReview({ round, prepareError, modelOn, before, makeRecheck, onQuestionConsumed, onExit, variant = 'review', remaining, previewed }: Props) {
+export default function RecallReview({ round, prepareError, modelOn, before, makeRecheck, onQuestionConsumed, onExit, variant = 'review', remaining, batchLimit, previewed }: Props) {
   const lang = useLang();
   const firstTest = variant === 'first';
   const questions = round?.questions ?? [];
@@ -422,7 +441,7 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
       const state = item(index);
       if (state.flagged) return;
       patch(index, { grading: true });
-      const outcome: Evaluation = await evaluateAnswer(questions[index], state.written, { modelOn, forgot: state.forgot });
+      const outcome: Evaluation = await evaluateAnswer(questions[index], state.written, { modelOn, forgot: state.forgot, reverseJudge: judgeReverseRecall });
       onQuestionConsumed?.(questions[index].wordId);
       patch(index, { grading: false, grade: outcome.grade, correct: outcome.correct });
     }));
@@ -541,7 +560,7 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
     const state = item(index);
     if (state.grading || state.result !== null) return;
     patch(index, { grading: true, grade: null, correct: null });
-    const outcome = await evaluateAnswer(questions[index], state.written, { modelOn });
+    const outcome = await evaluateAnswer(questions[index], state.written, { modelOn, reverseJudge: judgeReverseRecall });
     patch(index, { grading: false, grade: outcome.grade, correct: outcome.correct });
   };
 
@@ -643,7 +662,7 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
               {state.grade && state.grade.kind === 'manual' && state.correct === null && (
                 <div className="mt-3" data-testid="recall-self-check">
                   <p className="vocab-wrap text-sm text-mute" data-testid="recall-reason">{state.grade.reason}</p>
-                  <div className="mt-2 text-xs text-mute">{question.task ? '目标词' : '参考答案'}</div>
+                  <div className="mt-2 text-xs text-mute">{question.task || question.format === 'reverse' ? '目标词' : '参考答案'}</div>
                   <p className="vocab-q-answer-word vocab-wrap mt-1 rounded-xl border border-line bg-paper p-3" data-testid="recall-correct-answer">{question.target}</p>
                   {question.task && (
                     <>
@@ -652,7 +671,7 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
                     </>
                   )}
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <button type="button" onClick={() => decide(index, true)} className={primary} data-testid="recall-self-correct"><Check size={16} />我写对了</button>
+                    <button type="button" onClick={() => decide(index, true)} className={primary} data-testid="recall-self-correct"><Check size={16} />{question.format === 'reverse' ? '我写的也对' : '我写对了'}</button>
                     <button type="button" onClick={() => decide(index, false)} className={btn} data-testid="recall-self-wrong"><X size={16} />我写错了</button>
                     {modelOn && !locked && (
                       <button type="button" onClick={() => void regrade(index)} className={btn} data-testid="recall-regrade"><RotateCcw size={16} />重新让模型判</button>
@@ -672,6 +691,8 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
                   )}
                 </div>
               )}
+
+              {state.grade && question.format === 'reverse' && <ReverseAnswerDetail question={question} />}
 
               {state.saving && <p className="mt-2 text-sm text-mute" data-testid="recall-saving">正在保存…</p>}
               {state.result && (
@@ -1077,7 +1098,7 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
             {left > 0 && (
               <p className="mt-3 text-sm text-mute" data-testid="recall-remaining">
                 {firstTest
-                  ? `这个范围还有 ${left} 个新词没轮到（每次最多 7 个），可以再开一轮。`
+                  ? `这个范围还有 ${left} 个新词没轮到（每次最多 ${batchLimit ?? 7} 个），可以再开一轮。`
                   : `还有 ${left} 个到期词没轮到（每轮最多 8 个），可以再开一轮。`}
               </p>
             )}
@@ -1246,7 +1267,8 @@ export default function RecallReview({ round, prepareError, modelOn, before, mak
             <div className="vocab-quiz-list">{current.map((index, position) => renderQuestion(index, position))}</div>
 
             <div className="vocab-quiz-footer">
-              <p className="vocab-quiz-footer-note">{IS_MOBILE ? '' : 'Esc 退出 · Tab / 回车 换到下一题。'}点「保存」后这一屏才写入复习库，中途退出的这一屏不会保存。</p>
+              {/* 120：键盘提示在安卓和窄屏上不显示。 */}
+              <p className="vocab-quiz-footer-note">{!IS_MOBILE && <span className="max-[639px]:hidden">Esc 退出 · Tab / 回车 换到下一题。</span>}点「保存」后这一屏才写入复习库，中途退出的这一屏不会保存。</p>
               <div className="flex flex-wrap items-center justify-end gap-3">
                 {phase === 'write' ? (
                   <>

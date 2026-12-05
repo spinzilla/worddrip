@@ -353,3 +353,95 @@ pub fn daily_plan_set(plan: super::pick::PlanRow) -> Result<super::pick::PlanRow
 pub fn wordpack_pick_undo(request: super::pick::UndoRequest) -> Result<(), String> {
   super::pick::undo_at(&schema::db_path(), request)
 }
+
+/// 115 笔记录入保留结构：写入一批知识点 / 关系组（可分几次写同一批）、整批撤回、查看。
+#[tauri::command]
+pub fn note_struct_ingest(request: super::notestruct::NoteIngestRequest) -> Result<super::notestruct::NoteIngestResult, String> {
+  super::notestruct::ingest_at(&schema::db_path(), request)
+}
+
+#[tauri::command]
+pub fn note_struct_undo(batch_id: String) -> Result<super::notestruct::NoteUndoResult, String> {
+  super::notestruct::undo_at(&schema::db_path(), &batch_id)
+}
+
+#[tauri::command]
+pub fn note_struct_list(batch_id: Option<String>) -> Result<super::notestruct::NoteListResult, String> {
+  super::notestruct::list_at(&schema::db_path(), batch_id.as_deref())
+}
+
+/// 125：记笔记习惯单独查；普通 note_struct_list 不会返回 habit。
+#[tauri::command]
+pub fn note_habit_list() -> Result<Vec<super::notestruct::NoteHabitOut>, String> {
+  super::notestruct::habits_at(&schema::db_path())
+}
+
+#[tauri::command]
+pub fn note_habit_save(request: super::notestruct::NoteHabitSaveRequest) -> Result<super::notestruct::NoteHabitOut, String> {
+  super::notestruct::save_habit_at(&schema::db_path(), request)
+}
+
+#[tauri::command]
+pub fn note_habit_delete(id: String) -> Result<(), String> {
+  super::notestruct::delete_habit_at(&schema::db_path(), &id)
+}
+
+/// 116：就地改笔记条目、写 AI 批量替换提醒、改关系组成员 / 区别说明。
+#[tauri::command]
+pub fn note_item_update(patch: super::notestruct::NoteItemPatch) -> Result<(), String> {
+  super::notestruct::update_item_at(&schema::db_path(), patch)
+}
+
+#[tauri::command]
+pub fn note_item_add_to_review(note_item_id: String) -> Result<(), String> {
+  super::notestruct::add_to_review_at(&schema::db_path(), &note_item_id)
+}
+
+#[tauri::command]
+pub fn note_tips_apply(tips: Vec<super::notestruct::NoteTipIn>) -> Result<i64, String> {
+  super::notestruct::apply_tips_at(&schema::db_path(), &tips)
+}
+
+#[tauri::command]
+pub fn note_group_save(request: super::notestruct::GroupSaveRequest) -> Result<(), String> {
+  super::notestruct::save_group_at(&schema::db_path(), request)
+}
+
+#[tauri::command]
+pub fn note_group_diff(request: super::notestruct::GroupDiffRequest) -> Result<(), String> {
+  super::notestruct::save_diff_at(&schema::db_path(), request)
+}
+
+/// 119：C 部分语料归到说明书段落（AI 批量结果用 onlyIfEmpty，不覆盖手动改过的）。
+#[tauri::command]
+pub fn note_section_set(items: Vec<super::notestruct::NoteSectionIn>, only_if_empty: bool) -> Result<i64, String> {
+  super::notestruct::set_sections_at(&schema::db_path(), &items, only_if_empty)
+}
+
+/// 124：和 AI 核对笔记时用户确认的一条改动；返回改之前的快照，供「撤销这一条」。
+#[tauri::command]
+pub fn note_change_apply(change: super::notestruct::change::NoteChange) -> Result<super::notestruct::change::NoteChangeResult, String> {
+  super::notestruct::change::apply_at(&schema::db_path(), change)
+}
+
+#[tauri::command]
+pub fn note_change_revert(snapshot: super::notestruct::change::ChangeSnapshot) -> Result<(), String> {
+  super::notestruct::change::revert_at(&schema::db_path(), &snapshot)
+}
+
+#[derive(serde::Deserialize)]
+pub struct NotePageSaveRequest {
+  pub name: String,
+  pub data: Vec<u8>,
+}
+
+/// 原图只存本机（不同步）。
+#[tauri::command]
+pub fn note_page_save(request: NotePageSaveRequest) -> Result<(), String> {
+  super::notestruct::page_save_at(&schema::db_path(), &request.name, &request.data)
+}
+
+#[tauri::command]
+pub fn note_page_load(name: String) -> Result<Option<Vec<u8>>, String> {
+  super::notestruct::page_load_at(&schema::db_path(), &name)
+}

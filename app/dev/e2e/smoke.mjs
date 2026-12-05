@@ -29,12 +29,16 @@ try {
   await page.click('[data-testid=onboarding-close]');
   await page.screenshot(path.join(s.out, '01-home.png'));
   ok('主页截图');
+  // 117：启动先到「笔记」页。
+  await page.waitFor('[data-testid=home-search]');
+  ok('启动后是笔记页');
 
   // 「添加视频」弹窗里的「选择本机视频」会弹系统文件对话框。
   // 全新数据目录默认是英文界面，所以文字写「中文或英文」两种说法。
   const PICK_VIDEO = ['选择本机视频', 'Choose a video on this Mac'];
   const PICK_SUB = ['选字幕文件', 'Choose subtitles'];
-  await page.clickText(['视频', 'Videos']); // 顶栏标签
+  await page.clickText(['精听', 'Listening'], { selector: 'header nav button' }); // 117：视频页收在「精听」里
+  await page.waitText(['这里还空着', 'Nothing here yet']); // 视频列表读完后顶栏按钮会收起，读完再点
   await page.clickText(['添加视频', 'Add video']);
   await page.waitText(PICK_VIDEO);
   await page.clickText(PICK_VIDEO);

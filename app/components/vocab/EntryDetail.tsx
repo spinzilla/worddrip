@@ -1,4 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import NoteBlock from './NoteBlock';
+import { useNoteStruct } from './useNoteStruct';
+import type { NoteStruct } from '../../utils/vocab/noteView';
 import { IS_MOBILE } from '../../utils/platform';
 import { ArrowRight, BookOpen, Check, Copy, FileText, Link2, NotebookPen, Quote, Scale, TrendingUp } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -20,6 +23,7 @@ import { exampleKey, sensesFrom } from '../../utils/vocab/examples';
 import type { VocabExample } from '../../utils/vocab/types';
 import {
   highlightParts,
+  normalizeText,
   notesForWord,
   realExamplesFirst,
   splitNote,
@@ -258,7 +262,8 @@ function MetadataForm({ group, onSaved }: { group: WordGroup; onSaved: (result: 
 /** 043：详情页里的「我的例句」用到的数据（EntryDetail 自己读，不用调用方传）。 */
 interface ExamplesData { byKey: Map<string, VocabExample[]>; handlers: ExampleHandlers; error: string }
 
-function WordDetail({ group, library, query, onOpen, onSaved, noteHandlers, examples, definitionsEn }: {
+function WordDetail({ group, library, query, onOpen, onSaved, noteHandlers, examples, definitionsEn, struct }: {
+  struct: NoteStruct;
   group: WordGroup;
   library: Library;
   query: string;
@@ -277,6 +282,8 @@ function WordDetail({ group, library, query, onOpen, onSaved, noteHandlers, exam
   const warnings = [...new Set(notes.flatMap(n => n.parts.warnings))];
   const noteLines = [...new Set(notes.flatMap(n => n.parts.notes))];
   const unverified = group.entries.every(entry => entry.verificationStatus === '未查证');
+  const noteItem = struct.itemByKey.get(normalizeText(group.word)); // 116 有笔记结构的词多一块「我的笔记」
+  const myNotesTitle = noteItem ? '我补充的笔记' : '我的笔记';
 
   return (
     <article data-testid="word-detail">
@@ -326,6 +333,8 @@ function WordDetail({ group, library, query, onOpen, onSaved, noteHandlers, exam
         <ExtraDefinitionsEn word={group.word} stored={myDefinitions} imported={group.definitions.map(d => ({ pos: d.pos, english: d.english }))} loaded={definitionsEn.loaded} />
       </Section>
 
+      {noteItem && <NoteBlock key={noteItem.id} word={group.word} item={noteItem} struct={struct} library={library} onOpen={id => onOpen({ kind: 'word', id })} />}
+
       {(warnings.length > 0 || related.length > 0) && (
         <Section title="用法与辨析" testId="usage-section" icon={Scale}>
           <Warnings items={warnings} />
@@ -364,7 +373,7 @@ function WordDetail({ group, library, query, onOpen, onSaved, noteHandlers, exam
         />
       </Section>
 
-      <Section title={myNotes.length > 0 ? `我的笔记（${myNotes.length}）` : '我的笔记'} testId="notes-section" icon={NotebookPen}>
+      <Section title={myNotes.length > 0 ? `${myNotesTitle}（${myNotes.length}）` : myNotesTitle} testId="notes-section" icon={NotebookPen}>
         <NotesSection word={group.word} notes={myNotes} handlers={noteHandlers} />
       </Section>
 
@@ -532,6 +541,9 @@ export default function EntryDetail({ selection, library, query, onOpen, onRevie
 }) {
   const examples = useMyExamples();
   const definitionsEn = useMyDefinitions();
+  // 116：详情页自己读笔记结构（别处打开详情时传进来的词库不带它）。
+  const struct = useNoteStruct();
+  const detailLibrary = useMemo(() => ({ ...library, struct }), [library, struct]);
   // 055 随手记：详情开着时，Ctrl+J 记下的上下文就是这个词条。
   const shown = selection?.kind === 'word' ? library.wordByKey.get(selection.id) : selection?.kind === 'listening' ? listeningByKey.get(selection.id) : undefined;
   const noteWord = shown?.word;
@@ -545,7 +557,7 @@ export default function EntryDetail({ selection, library, query, onOpen, onRevie
   if (selection?.kind === 'word') {
     const group = library.wordByKey.get(selection.id);
     if (group) body = <>
-      <WordDetail key={group.key} group={group} library={library} query={query} onOpen={onOpen} onSaved={onReviewMetadataSaved} noteHandlers={noteHandlers} examples={examples} definitionsEn={definitionsEn} />
+      <WordDetail key={group.key} struct={struct} group={group} library={detailLibrary}query={query} onOpen={onOpen} onSaved={onReviewMetadataSaved} noteHandlers={noteHandlers} examples={examples} definitionsEn={definitionsEn} />
       <ListeningWordSections cards={listeningByKey.get(group.key)?.cards ?? []} />
     </>;
   } else if (selection?.kind === 'listening') {

@@ -12,6 +12,12 @@ import { parseDefCheckRecord } from '../vocab/definitionEn';
 import type { DefCheckArgs } from '../vocab/definitionEn';
 import { parseWritingTaskRecord, parseWritingReviewRecord } from '../writing/model';
 import type { WritingTaskArgs, WritingReviewArgs } from '../writing/model';
+import { parseDiffRecord, parseTipRecord } from '../vocab/noteAi';
+import type { DiffArgs, UsageTipArgs } from '../vocab/noteAi';
+import { installNoteAiSaver } from '../vocab/noteAiSave';
+import { NOTE_CHECK_KIND, parseNoteCheckReply } from '../vocab/noteCheck';
+import type { CheckKnown } from '../vocab/noteCheck';
+import { toRequestMessages } from './images';
 
 declare global {
   interface Window { __ES_E2E_HTTP_FETCH__?: typeof fetch }
@@ -30,7 +36,7 @@ const realRun = async (args: AiStreamArgs): Promise<AiStreamResult> => {
   const fetchFn = import.meta.env.DEV && typeof window !== 'undefined' ? window.__ES_E2E_HTTP_FETCH__ ?? tauriFetch : tauriFetch;
   const messages = [
     ...(args.system ? [{ role: 'system', content: args.system }] : []),
-    ...args.messages.map(({ role, content }) => ({ role, content })),
+    ...await toRequestMessages(args.messages, async file => (await import('../vocab/api')).noteStructApi.pageLoad(file)),
   ];
   return streamCompletion({
     fetchFn,
@@ -54,6 +60,9 @@ export const RESULT_PARSERS = {
   'def-en-check': (text: string, args: unknown) => parseDefCheckRecord(args as DefCheckArgs, text),
   'writing-task': (text: string, args: unknown) => parseWritingTaskRecord(args as WritingTaskArgs, text),
   'writing-review': (text: string, args: unknown) => parseWritingReviewRecord(args as WritingReviewArgs, text),
+  'note-usage-tip': (text: string, args: unknown) => parseTipRecord(args as UsageTipArgs, text),
+  'note-diff': (text: string, args: unknown) => parseDiffRecord(args as DiffArgs, text),
+  [NOTE_CHECK_KIND]: (text: string, args: unknown) => parseNoteCheckReply(text, args as CheckKnown),
 };
 
 export const aiTasks = createAiTaskCenter({
@@ -65,6 +74,9 @@ export const aiTasks = createAiTaskCenter({
   resultParsers: RESULT_PARSERS,
 });
 
-export const lockAiPanel = (reason: string) => aiTasks.lockPanel(reason);
+// 116：笔记的替换提醒 / 区别说明做完就写进词库。
+installNoteAiSaver(aiTasks);
+
+export const lockAiPanel =(reason: string) => aiTasks.lockPanel(reason);
 export const unlockAiPanel = () => aiTasks.unlockPanel();
 export const isAiPanelLocked = () => aiTasks.isLocked();

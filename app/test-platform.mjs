@@ -24,17 +24,19 @@ assert.equal(desktopPlatform.isMobilePlatform(''), false);
 assert.equal(mobilePlatform.IS_MOBILE, true, '安卓 UA 必须让界面实际使用的 IS_MOBILE 为 true');
 assert.equal(desktopPlatform.IS_MOBILE, false, 'Windows UA 必须让界面实际使用的 IS_MOBILE 为 false');
 
-const mobile = mobilePlatform.navStates(mobilePlatform.IS_MOBILE, true);
-const desktop = desktopPlatform.navStates(desktopPlatform.IS_MOBILE, true);
-assert.equal(mobile.length, 2);
-assert.equal(desktop.length, 6);
+const mobile = mobilePlatform.navStates(mobilePlatform.IS_MOBILE).map(String);
+const desktop = desktopPlatform.navStates(desktopPlatform.IS_MOBILE).map(String);
+// 117：笔记是第一项；视频、播客、收藏收进「精听」（导航里用 UPLOAD 代表）。
+assert.deepEqual(mobile, ['NOTES', 'VOCAB', 'SETTINGS']);
+assert.deepEqual(desktop, ['NOTES', 'VOCAB', 'UPLOAD', 'COACH', 'SETTINGS']);
+assert.deepEqual(desktopPlatform.listeningStates(true).map(String), ['UPLOAD', 'PODCASTS', 'LIBRARY']);
+assert.deepEqual(desktopPlatform.listeningStates(false).map(String), ['UPLOAD', 'LIBRARY']);
 for (const forbidden of ['UPLOAD', 'PODCASTS', 'LIBRARY', 'COACH']) {
   assert.equal(mobile.some(v => String(v) === forbidden), false, `手机导航不应出现 ${forbidden}`);
 }
-for (const required of ['VOCAB', 'SETTINGS']) {
+for (const required of ['NOTES', 'VOCAB', 'SETTINGS']) {
   assert.equal(mobile.some(v => String(v) === required), true, `手机导航应保留 ${required}`);
 }
-assert.equal(desktopPlatform.navStates(desktopPlatform.IS_MOBILE, false).length, 5, '电脑无播客包时仍维持原导航');
 assert.equal(desktop.some(v => String(v) === 'COACH'), true, '电脑导航仍有教练');
 assert.deepEqual(mobilePlatform.settingsTabs(mobilePlatform.IS_MOBILE), ['lookup', 'cards', 'transfer', 'ai'], '手机设置分页有查词/卡片与复习/整库搬家/AI');
 assert.deepEqual(desktopPlatform.settingsTabs(desktopPlatform.IS_MOBILE), ['practice', 'lookup', 'cards', 'import', 'transfer', 'ai', 'shortcuts'], '电脑设置分页加入整库搬家，其他入口不变');

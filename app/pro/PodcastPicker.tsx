@@ -236,7 +236,7 @@ const PodcastPicker: React.FC<{ onClose?: () => void; onOpen: (r: VideoRecord) =
     );
   }
   return (
-    <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4 fade-in" onClick={onClose}>
+    <div className="fixed inset-0 z-[89] bg-black/40 flex items-center justify-center p-4 fade-in" onClick={onClose}>
       <Card className="w-full max-w-3xl h-[min(88vh,800px)] flex flex-col" role="dialog" aria-modal="true" aria-label={t('podcast.title')} onClick={e => e.stopPropagation()}>
         <div className="px-7 pt-7 pb-2">
           <h3 className="text-2xl font-semibold tracking-[-0.01em] leading-tight">{t('podcast.title')}</h3>

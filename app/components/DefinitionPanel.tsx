@@ -152,7 +152,7 @@ const DefinitionPanel: React.FC<{
   say?: SayLine | null;
   zIndex?: number;
   vocab?: VocabAdd | null;
-}> = ({ def, onClose, onWordToAnki, onExplain, onKeepWord, say, zIndex = 40, vocab }) => {
+}> = ({ def, onClose, onWordToAnki, onExplain, onKeepWord, say, zIndex = 87, vocab }) => {
   const t = useT();
   const [add, setAdd] = useState<AddState>({ sent: new Set(), busy: null, failed: null });
   const [kept, setKept] = useState<Set<string>>(new Set());
@@ -287,7 +287,7 @@ const DefinitionPanel: React.FC<{
   const pickIndex = def.pick?.index ?? null;
 
   return (
-  <div className="fixed inset-0 z-40 fade-in" style={{ zIndex }} onMouseDown={onClose} data-no-lookup="" data-definition-popup="">
+  <div className="fixed inset-0 fade-in" style={{ zIndex }} onMouseDown={onClose} data-no-lookup="" data-definition-popup="">
   {say && clip.video('hidden')}
   <Card className="absolute !rounded-2xl shadow-lift flex flex-col" style={placeBeside(def.anchor)} role="dialog" aria-label={t('definition.ariaLabel')} onMouseDown={e => e.stopPropagation()}>
     <Btn square size="sm" flat onClick={onClose} title={t('common.close')} className="!absolute right-2 top-2 z-10"><X size={15} /></Btn>

@@ -255,4 +255,31 @@
 - 2026/11/26 19:49:15 113-复检题卡滚入屏幕与查词失败文案：实现 @opencode-luna，验收 @claude-haiku，通过但有 3 条警告（返工 0 次），花费 $0.03，待你看
 - 2026-11-28 114 趁热造句改成给场景自己写：结果页每个词一句中文场景（整轮 1 次批量请求，没配 AI 用固定模板）+ 输入框，不再自动出 AI 例句；小卡底部「看个参考句」点了才请求该词例句并可存；tsc/build、106/107/103/108 桌面 e2e 通过，未跑真机；验收中
 - 2026/11/28 08:03:31 114-趁热造句改成给场景自己写：实现 @claude-sonnet，验收 @opencode-luna，通过但有 1 条警告（返工 0 次），花费 $1.82，待你看
+
+- 2026-12-03 115 笔记录入保留结构：实现 @claude-sonnet；schema 升到 17（note_item、word_group 进同步白名单和整库搬家）；新增「整理成知识点」录入（默认，原「只抽生词」留作第二个标签）：有把握的直接入库、拿不准的列出来改字确认、只有词头的进冷库、看原笔记框位置、整批撤回；cargo test vocab 179、server pytest 22 通过、test-note-structure/note-import/note-job 通过、e2e note-structure-115、sync、review-097、104、旧 068 录入通过；library-transfer 复跑失败（点词条后没出详情，原因未查）；真实模型识别质量待统筹；待验收
+- 2026-12-03 115 第 1 次返工 @claude-sonnet：撤回批次时还原被合并关系组的来源和区别说明（word_group 加 merge_log 列）；整库导入必需表清单加 note_item、word_group 并补搬家往返单测；cargo test vocab 181、tsc/build、server pytest 22、三个 node 单测、e2e 115/sync/104/097/旧录入三个夹具通过；library-transfer 仍同一处超时（验收判与本卡无关）；待复验
+- 2026/12/3 06:49:25 115-笔记录入保留结构：待补验（环境：必跑项未完成），实现 @claude-sonnet，验收 @opencode-luna
+- 2026-12-03 关闭 115（统筹复核）：两轮验收通过；第 7 条真模型识别、服务器白名单部署待用户回来；library-transfer.mjs 详情超时另行跟进
+- 2026-12-03 116 升级词的呈现与反查 @claude-sonnet：词条页「我的笔记」块（朴素说法/标签语体/替换提醒/多义/同组/原笔记，可就地改）、搜普通词或中文出「想说 X 时，你记过」、易混对比卡 + AI 说区别、批量替换提醒（录入后自动 + 词库页按钮）；schema 升到 18（note_item.extra_synonyms）；tsc/build、cargo test vocab 182、全部 test-*.mjs、e2e upgrade-view-116/note-structure-115/review-097/recall-lookup-104/mobile-fab-108/sync 通过；真模型和安卓真机未验证；首轮验收不通过 1 处（按单词来源筛选时搜到的笔记词消失），返工 1 已改成列为普通结果，复跑上述检查（sync e2e 除外）通过；待复验
+- 2026/12/3 07:45:53 116-升级词的呈现与反查：返工通过（第 1 次），实现 @claude-sonnet，验收 @opencode-ds-flash，花费 $0.68，待复核
+- 2026/12/3 07:57:05 117-首页改成搜索为中心：限流换实现者 @claude-sonnet → @codex-k3（429），半成品 ac5a2259e083bb2dbee0d8aacdb1f0e944917337
+- 2026-12-03 117 首页改成搜索为中心（返工 1）@claude-sonnet：启动进「笔记」页（搜索框 + 标签/类型筛选 + 最近笔记），视频/播客/听力句子收进「精听」，Windows 全局呼出快捷键（可改可关）；tsc/build/cargo build、74 个 test-*.mjs、e2e notes-home-117/summon-117/smoke/review-097/mobile-fab-108/upgrade-view-116/note-structure-115 通过；按用户答复默认组合改为 Ctrl+Alt+Shift+Space（改后重跑 tsc/build/cargo build、74 个 test、notes-home-117/summon-117/smoke/review-097/mobile-fab-108 通过，默认组合已用系统级模拟按键测过）；watch.mjs 缺样片、真机未验证；待验收
+- 2026/12/3 11:32:08 117-首页改成搜索为中心：待补验（环境：必跑项未完成），实现 @claude-sonnet，验收 @opencode-luna
+- 2026-12-03 关闭 117（统筹复核）：首页改「笔记」为中心，精听合并，快捷键 Ctrl+Alt+Shift+Space；遗留：被遮挡时呼出未证实、daily-words 390 浮钮断言失败
+- 2026-12-03 118 按标签复习与反向回想题：反向回想、按笔记来源放宽首考批次、冷库加入复习完成；返工 1 修正无 AI 反向题复检、混源首考拆批、纯释义提示统计及未用导入；tsc/build、反向回想/首考/复检/复习单测、reverse-recall-118/recheck-107/review-097/recall-practice-106 真实窗口回归通过；1280/390 与无 AI 复检截图已检查；真实 AI/安卓真机未验证，待独立验收
+- 2026/12/3 12:23:59 118-按标签复习与反向回想题：返工通过（第 1 次），实现 @opencode-luna，验收 @opencode-ds-flash，有 2 条警告，全量重跑：返工改了 recall.ts / recheck.ts 两个旧题型公共文件，第 1–4 条都可能受影响，所以全部编号标准都重跑了一遍。，待复核
+- 2026-12-03 119 C 部分说明书专项 @claude-sonnet：作文复盘页录成改错 / 规矩，语料按说明书段落归类（词库 v19），新页面「C 部分动笔前看一眼」（可打印 A4）+ 扩写练习；tsc/build、cargo test vocab 186 通过、test-partc-119 等单测、e2e partc-119/note-structure-115/review-097 真实窗口通过；真模型、安卓真机、实体打印、跨设备同步未验证，待独立验收
+- 2026/12/3 12:42:27 119-C部分说明书专项：实现 @claude-sonnet，验收 @opencode-luna，通过但有 1 条警告（返工 0 次），花费 $2.86，待你看
+- 2026-12-04 121 三个遗留小问题 @codex-k3：复检提示区分「刚练过」和用户标错；搬家测试改用同一按钮的 DOM click 后完整往返通过；遮挡辅助窗用 Win32 真正置前，快捷键测试取得 covered:true/front:true；tsc/build、3 个单测及 4 个真实窗口脚本通过，待独立验收
+- 2026/12/3 20:55:33 121-三个遗留小问题：实现 @codex-k3，验收 @opencode-ds-flash，通过但有 5 条警告（返工 0 次），花费 349,734 token（超过提醒线），待你看
+- 2026-12-03 120 手机浮钮不压底栏 @claude-sonnet：答题底栏给 AI 圆钮让位、识别提示条上移、手机不显示键盘提示；daily-words 失败是脚本前提过时（108 已藏浮钮）；tsc/build、e2e fab-clear-120/daily-words/mobile-fab-108/reverse-recall-118/notes-home-117 通过；单测 75/76（test-vocab-manual-add 因 118 在 NoteBlock 里用 🧊 而失败，非本卡）；安卓真机未验证，待独立验收；2026-12-04 返工 1：导入词库确认框等带遮罩弹层层级提到 AI 浮钮之上（86–89），fab-clear-120 加导入确认框检查，11 条真实窗口 e2e 通过，单测 75/76（同上）
+- 2026/12/3 21:17:47 120-手机浮钮不压底栏：返工通过（第 1 次），实现 @claude-sonnet，验收 @opencode-luna，有 2 条警告，花费 $1.19，待复核
+- 2026-12-04 122 复习提示和呼出的零碎 @codex-k3：Windows 呼出增加 Win32 置前、实际前台检查和一次重试；used 题面不再复用缓存；复检按真实模型配置提示；NoteBlock 改用状态分组，manual-add 坏测试恢复；tsc/build/cargo build、82/82 单测通过，summon 连续 5 次及 reverse-recall/recheck/notes-home 真实窗口回归通过，截图已查；第一次失败后的重试分支、安卓真机和真实模型未验证，待独立验收
+- 2026/12/3 22:04:35 122-复习提示和呼出的零碎：实现 @codex-k3，验收 @opencode-ds-flash，通过但有 2 条警告（返工 0 次），花费 166,138 token，待你看
+- 2026-12-04 123 近义组标出升级词 @claude-sonnet：近义组成员加 role（升级词/原说法），提示词按意思判断、不看箭头方向，同根词兜底拆成词族，118/116/补提醒统一用 roleOf（旧数据退回语体），界面改措辞并可改 role；tsc/build、cargo notestruct 17/17、check 82/82、e2e 115/116/117/118 通过，390 截图已查；真实模型、安卓真机未验证，待独立验收
+- 2026/12/4 08:32:19 123-近义组标出升级词：实现 @claude-sonnet，验收 @opencode-luna，通过（返工 0 次），花费 $2.25，待 Claude 复核
+- 2026-12-04 124 和 AI 核对笔记识别结果 @claude-sonnet：录完一批「和 AI 核对这一批」、词条页「问 AI」，能连续追问；AI 列改动卡片，逐条确认才写库，可「撤销这一条」；问到原文时才可发那一页图片；habit 只显示（保存留给 125）。tsc/build、check 83/83、cargo notestruct 23/23、e2e note-check-124/115/091/093/116 通过（假模型），电脑宽和 390 宽截图已查；真实模型、安卓真机未验证，待独立验收
+- 2026/12/4 09:28:56 124-和AI核对笔记识别结果：实现 @claude-sonnet，验收 @opencode-luna，通过（返工 0 次），花费 $3.17（超过提醒线），待 Claude 复核
+- 2026-12-04 125 记笔记习惯清单 @codex-k3：AI 核对可编辑后保存 habit，笔记首页 / 录笔记面板可增改软删，识别提示词按时间带习惯并在约 3000 字时取最近若干条；tsc/build、cargo notestruct 24/24、check 84/84（最终复跑遇 E 盘满，listening 项待空间恢复复跑）、e2e 125/124/115/117 和桌面 / 390 截图检查通过；真实模型、安卓真机、云同步往返未验证，待独立验收
+- 2026/12/4 10:53:52 125-记笔记习惯清单：实现 @codex-k3，验收 @opencode-ds-flash，通过但有 2 条警告（返工 0 次），花费 326,094 token（超过提醒线），待你看
 - 2026-12-05 自检跨平台 + GitHub Actions：test-sync 和同步联调脚本不再写死 `.venv\Scripts\python.exe` 和 `D:\tmp\es-sync`（新 `app/dev/sync-server.mjs`）；Linux 上等同步服务真退出再测「服务停了」；package-lock 的下载地址从 npmmirror 换回 npmjs（国内装包照旧加 `--registry=https://registry.npmmirror.com`）；新增 `.github/workflows/check.yml`（pytest + build + npm run check）。云端 Linux：pytest 22 过，check 78 个里 74 过，剩 4 个缺 Rust 依赖/Playwright/Node 26，留给 Actions 验证 @claude

@@ -166,7 +166,7 @@ try {
   await page.setViewport(1280, 900, { mobile: false, dpr: 1 });
   await invoke(page, 'vocab_inbox_confirm', { request: { date: '2026-11-08', words: [{ word: 'alpha', note: '原有词' }] } });
   const hook = () => page.evaluate(baseUrl => {
-    localStorage.setItem('linguaclip_ai_config', JSON.stringify({ baseUrl, apiKey: 'dummy-e2e-key', model: 'fake-vision', temperature: 0.7 }));
+    localStorage.setItem('es.inbox.mode', 'words'); localStorage.setItem('linguaclip_ai_config', JSON.stringify({ baseUrl, apiKey: 'dummy-e2e-key', model: 'fake-vision', temperature: 0.7 }));
     // launch.mjs 为避免插件写系统 Known Folder 而关闭 http 插件；只在这个开发隔离窗口改用浏览器 fetch。
     window.__ES_E2E_HTTP_FETCH__ = window.fetch.bind(window);
   }, `http://127.0.0.1:${port}/v1`);

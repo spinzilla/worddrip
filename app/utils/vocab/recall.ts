@@ -148,6 +148,8 @@ export interface QuestionWord {
   id: string;
   word: string;
   definitions: readonly BrowseDefinition[];
+  /** 118：仅符合条件的笔记词带此信息。 */
+  reverseRecall?: ReverseRecallData;
 }
 
 /** example = 词库现成例句；model = 模型现写（语境句或改写/造句要求）；definition = 只有英文释义（缺语境的兜底）。 */
@@ -157,7 +159,18 @@ export type QuestionSource = 'example' | 'model' | 'definition';
  * 题型（038）：fill = 看释义填空（含短语、句型）；paraphrase = 用目标词改写一句话；compose = 按情境用目标词造句。
  * 三种都是产出题，写回复习库时分别记 recall/rewrite/sentence（句型填空沿用 sentence），升级规则完全一样。
  */
-export type QuestionFormat = 'fill' | 'paraphrase' | 'compose';
+export type QuestionFormat = 'fill' | 'paraphrase' | 'compose' | 'reverse';
+
+/** 118：反向回想题需要的笔记关系组信息。 */
+export interface ReverseRecallData {
+  plainWords: string[];
+  groupWords: string[];
+  /** 同组的其它升级词（有笔记条目的），答它们也算对。 */
+  upgradeAlternatives: string[];
+  chinese: string;
+  pos: string;
+  usageTip: string;
+}
 
 /** 改写/造句题的要求（模型出、本地校验过）。 */
 export interface UsageTask {
@@ -204,6 +217,8 @@ export interface RecallQuestion {
   /** 题型（038）；改写/造句时 task 非空。 */
   format: QuestionFormat;
   task: UsageTask | null;
+  /** 118：仅反向回想题非空。 */
+  reverseRecall?: ReverseRecallData;
 }
 
 /** 造句题的题面本来就写出目标词；其余题型作答前都不能露出目标词。 */
@@ -311,6 +326,31 @@ export function definitionQuestion(word: QuestionWord, reason: string): RecallQu
   };
 }
 
+/** 118：由笔记近义组里的升级词（同组有原说法）出反向回想题。 */
+export function reverseRecallQuestion(word: QuestionWord): RecallQuestion | null {
+  const reverse = word.reverseRecall;
+  if (!reverse || reverse.plainWords.length === 0) return null;
+  return {
+    wordId: word.id,
+    target: word.word.trim(),
+    kind: recallKind(word.word),
+    source: 'definition',
+    meaning: reverse.plainWords.join(' · '),
+    meaningOrigin: 'library',
+    pos: reverse.pos,
+    chinese: maskLeaks(reverse.chinese, word.word),
+    context: null,
+    hint: letterHint(word.word),
+    hintLabel: hintLabel(word.word),
+    answers: [word.word.trim()],
+    selfCheck: false,
+    fallbackReason: '',
+    format: 'reverse',
+    task: null,
+    reverseRecall: reverse,
+  };
+}
+
 // ---------------------------------------------------------------- 模型出题
 
 /** 发给模型的一条出题请求（只给词、词性和词库释义，不给复习备注）。 */
@@ -388,7 +428,7 @@ export function questionFromDraft(word: QuestionWord, draft: ModelQuestionDraft)
 
 // ---------------------------------------------------------------- 改写 / 造句（038）
 
-export type UsageFormat = Exclude<QuestionFormat, 'fill'>;
+export type UsageFormat = Exclude<QuestionFormat, 'fill' | 'reverse'>;
 
 /** 发给模型的一条改写/造句出题请求。 */
 export interface UsageRequest extends ModelQuestionRequest {
@@ -429,7 +469,7 @@ export function pickUsageSlots(eligible: number, count: number): [number, UsageF
 
 /** 能出改写/造句的词：单词或 4 词以内短语（X/… 句型本来就是写整句），且有英文释义。 */
 export function usageEligible(word: QuestionWord): boolean {
-  return recallKind(word.word) !== 'sentence' && usableDefinitions(word).length > 0;
+  return !word.reverseRecall && recallKind(word.word) !== 'sentence' && usableDefinitions(word).length > 0;
 }
 
 export function usageRequest(word: QuestionWord, format: UsageFormat): UsageRequest {
@@ -533,6 +573,8 @@ export interface PrepareOptions {
   limit?: number;
   /** 用户标过「这题出错了」的题面（surfaceKey）；这些题面不再出。 */
   exclude?: ReadonlySet<string>;
+  /** 本轮复检已经练过的题面；同样要排重，但提示不能误说成用户标过出错。 */
+  used?: ReadonlySet<string>;
   /** 同日复检：只要有新语境的题，不要纯释义题。 */
   requireContext?: boolean;
   /** 提示语里的名词，默认「到期词」；新词首考传「新词」。 */
@@ -567,6 +609,7 @@ export const USAGE_NO_MODEL = '没配置模型：这一轮只出看释义填空�
 export async function prepareRecallRound(queue: readonly QuestionWord[], options: PrepareOptions): Promise<RecallRound> {
   const limit = options.limit ?? RECALL_LIMIT;
   const modelOn = options.generate !== null;
+  const exclude = new Set([...(options.exclude ?? []), ...(options.used ?? [])]);
   const slots: { word: QuestionWord; question: RecallQuestion | null; wantModel: boolean; usage: UsageFormat | null; fill: RecallQuestion | null; cached: boolean }[] = [];
   const skipped: SkippedWord[] = [];
   let consumed = 0;
@@ -579,7 +622,12 @@ export async function prepareRecallRound(queue: readonly QuestionWord[], options
       slots.push({ word, question: known, wantModel: false, usage: null, fill: null, cached: true });
       continue;
     }
-    const fromExample = exampleQuestion(word, options.exclude);
+    const reverse = reverseRecallQuestion(word);
+    if (reverse) {
+      slots.push({ word, question: reverse, wantModel: false, usage: null, fill: null, cached: false });
+      continue;
+    }
+    const fromExample = exampleQuestion(word, exclude);
     if (fromExample) {
       slots.push({ word, question: fromExample, wantModel: false, usage: null, fill: null, cached: false });
       continue;
@@ -689,12 +737,19 @@ export async function prepareRecallRound(queue: readonly QuestionWord[], options
   const questions = slots.flatMap(slot => (slot.question ? [slot.question] : []));
   // 最后一道保险：任何题面还能看到目标词就不出这题。
   const clean = questions.filter(question => {
-    if (options.exclude?.has(surfaceKey(question.wordId, surfaceOf(question)))) {
-      skipped.push({ wordId: question.wordId, word: question.target, reason: '这道题面你标过「这题出错了」，不再使用。' });
+    const key = surfaceKey(question.wordId, surfaceOf(question));
+    if (exclude.has(key)) {
+      const reason = options.exclude?.has(key)
+        ? '这道题面你标过「这题出错了」，不再使用。'
+        : `这个题面刚练过，没有别的题面可换了。${modelOn ? '' : '配好 AI 后可以出造句题。'}`;
+      skipped.push({ wordId: question.wordId, word: question.target, reason });
       return false;
     }
     if (options.requireContext && question.context === null) {
-      skipped.push({ wordId: question.wordId, word: question.target, reason: '没有别的语境可换（没有别的现成例句，也没配置模型）。' });
+      const reason = modelOn
+        ? '没有别的语境可换（模型这次没给出能用的新语境，可以再试一次）。'
+        : '没有别的语境可换（没有别的现成例句，也没配置模型）。';
+      skipped.push({ wordId: question.wordId, word: question.target, reason });
       return false;
     }
     const leaks = questionLeaks(question);
@@ -704,7 +759,7 @@ export async function prepareRecallRound(queue: readonly QuestionWord[], options
   });
 
   if (!modelOn) {
-    const bare = clean.filter(question => question.source === 'definition').length;
+    const bare = clean.filter(question => question.source === 'definition' && question.format !== 'reverse').length;
     if (bare > 0) notices.push(`没配置模型：${bare} 题没有现成例句，只给英文释义和首字母提示。在「设置」配置模型后，这类词会自动生成语境句。`);
   }
   if (skipped.length > 0) notices.push(`${skipped.length} 个${options.noun ?? '到期词'}缺数据没出题，原因见结果页。`);

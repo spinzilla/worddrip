@@ -33,6 +33,7 @@ mod import;
 mod import_queue;
 mod ja_dict;
 mod paths;
+mod summon;
 #[cfg(not(target_os = "android"))]
 mod podcast;
 #[cfg(not(target_os = "android"))]
@@ -62,6 +63,9 @@ pub fn run() {
     .plugin(tauri_plugin_process::init())
     // 077：官方更新器（只电脑编译）。清单地址和公钥在 tauri.conf.json 的 plugins.updater。
     .plugin(tauri_plugin_updater::Builder::new().build());
+  // 117：全局呼出搜索的快捷键（只有 Windows）。
+  #[cfg(windows)]
+  let builder = builder.plugin(summon::plugin());
   builder
     .plugin(tauri_plugin_opener::init())
     // 原版的一次性更新在这里注册过（从 linguaclipapp.com 下载）；English Studio 不用。
@@ -85,6 +89,8 @@ pub fn run() {
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
+      summon::summon_set,
+      summon::summon_hide,
       #[cfg(not(target_os = "android"))]
       import::start_import,
       #[cfg(not(target_os = "android"))]
@@ -179,6 +185,22 @@ pub fn run() {
       vocab::commands::vocab_review_days,
       vocab::commands::vocab_review_metadata_update,
       vocab::commands::vocab_inbox_confirm,
+      vocab::commands::note_struct_ingest,
+      vocab::commands::note_struct_undo,
+      vocab::commands::note_struct_list,
+      vocab::commands::note_habit_list,
+      vocab::commands::note_habit_save,
+      vocab::commands::note_habit_delete,
+      vocab::commands::note_item_update,
+      vocab::commands::note_item_add_to_review,
+      vocab::commands::note_tips_apply,
+      vocab::commands::note_group_save,
+      vocab::commands::note_group_diff,
+      vocab::commands::note_section_set,
+      vocab::commands::note_page_save,
+      vocab::commands::note_page_load,
+      vocab::commands::note_change_apply,
+      vocab::commands::note_change_revert,
       vocab::commands::vocab_manual_add,
       vocab::commands::vocab_export,
       vocab::commands::vocab_notes,

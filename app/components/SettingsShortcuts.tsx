@@ -6,6 +6,8 @@ import {
   ACTIONS, PAGES, ActionId, Page, checkNewCombo, formatCombo, isCustom, resetCombo, resetCombos, resetPage, setCombo, useShortcuts,
 } from '../utils/shortcuts';
 import { pageOf } from '../utils/shortcutActions';
+import { IS_WINDOWS } from '../utils/platform';
+import SummonShortcut from './SummonShortcut';
 
 // Every shortcut, one tab per page (docs/shortcuts.md「全部快捷键可改」). Click a key,
 // press the new one; click again to cancel. A key another live action holds, or one
@@ -49,6 +51,7 @@ const SettingsShortcuts: React.FC<{ onSaved: () => void }> = ({ onSaved }) => {
 
   return (
     <div className="space-y-4">
+      {IS_WINDOWS && <SummonShortcut onSaved={onSaved} />}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <Seg options={PAGES.map(p => ({ value: p.id, label: t(p.label) }))} value={page} onChange={p => { setPage(p); stop(); }} />
         <Btn size="sm" flat onClick={() => done(resetCombos)}>{t('shortcuts.resetAll')}</Btn>

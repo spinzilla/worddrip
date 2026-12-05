@@ -33,6 +33,8 @@ TABLES = frozenset(
         "wordpack_pick",
         "daily_plan",
         "quick_note",
+        "note_item",
+        "word_group",
         "error_top",
         "error_batch",
         "error_item",

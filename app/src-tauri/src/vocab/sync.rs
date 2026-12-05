@@ -55,6 +55,8 @@ pub const SPECS: &[Spec] = &[
   spec("wordpack_pick", Key::Text("word_key"), &["updated_at"]),
   spec("daily_plan", Key::Text("id"), &["updated_at"]),
   spec("quick_note", Key::Auto(&["created_at", "device_id", "ctx_kind"]), &["updated_at", "created_at"]),
+  spec("note_item", Key::Text("id"), &["updated_at", "created_at"]),
+  spec("word_group", Key::Text("id"), &["updated_at", "created_at"]),
   spec("error_top", Key::Text("id"), &[]),
   spec("error_batch", Key::Text("id"), &[]),
   spec("error_item", Key::Text("id"), &[]),

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarClock, Play, RefreshCw } from 'lucide-react';
-import { vocabApi } from '../../utils/vocab/api';
+import { noteStructApi, vocabApi } from '../../utils/vocab/api';
 import { createLatestGate } from '../../utils/vocab/browse';
 import { dueLabel, dueQueue, localToday } from '../../utils/vocab/due';
 import { startSession } from '../../utils/vocab/flashcards';
@@ -11,6 +11,7 @@ import type { RecallRound } from '../../utils/vocab/recall';
 import { prepareRecheck } from '../../utils/vocab/recheck';
 import type { RecheckOutcome } from '../../utils/vocab/recheck';
 import { consumePendingRecallQuestion, prepareCachedRecallRound } from '../../utils/vocab/recallCache';
+import { attachReverseRecallData } from '../../utils/vocab/reverseRecall';
 import { hasQuestionModel, requestModelQuestions, requestUsageTasks, usageMixEnabled } from '../../utils/vocab/recallModel';
 import type { BrowseReviewWord } from '../../utils/vocab/types';
 import Flashcards from './Flashcards';
@@ -48,6 +49,7 @@ export default function DuePanel({ refreshKey, startRequest = 0 }: Props) {
   const [recallModelOn, setRecallModelOn] = useState(false);
   const flaggedRef = useRef<Set<string>>(new Set());
   const recheckUsedRef = useRef<Set<string>>(new Set());
+  const recallQueueRef = useRef<BrowseReviewWord[]>([]);
   const [expanded, setExpanded] = useState(false);
   const openRef = useRef(false);
   const handledStart = useRef(0);
@@ -116,12 +118,18 @@ export default function DuePanel({ refreshKey, startRequest = 0 }: Props) {
     setRecallBefore(Object.fromEntries(queue.map(word => [word.id, { status: word.status, due: word.due }])));
     setRecallModelOn(modelOn);
     recheckUsedRef.current = new Set();
+    recallQueueRef.current = queue;
     vocabApi.flaggedSurfaces()
       .then(flagged => {
         const exclude = new Set(flagged.map(entry => surfaceKey(entry.wordId, entry.detail)));
         flaggedRef.current = exclude;
+        return noteStructApi.list().catch(() => ({ items: [], groups: [] })).then(notes => ({ exclude, notes }));
+      })
+      .then(({ exclude, notes }) => {
+        const reviewQueue = attachReverseRecallData(queue, notes);
+        recallQueueRef.current = reviewQueue;
         // 038：首轮混入改写/造句题（没配模型时只出填空并说明原因）；复检仍只出填空。
-        return prepareCachedRecallRound(queue, { generate, exclude, mix: usageMixEnabled(), generateUsage: modelOn ? requestUsageTasks : null });
+        return prepareCachedRecallRound(reviewQueue, { generate, exclude, mix: usageMixEnabled(), generateUsage: modelOn ? requestUsageTasks : null });
       })
       .then(round => {
         if (recallTokenRef.current === token) setRecallRound(round);
@@ -140,12 +148,13 @@ export default function DuePanel({ refreshKey, startRequest = 0 }: Props) {
   // 同日复检：同一个词换一个新语境（现成的别的例句，或模型现写）；永远不重复首轮和已用过的题面。
   // 107：复检优先出造句题（AI 出题 + AI 判分）；没配 AI 或出题失败回退到填空，note 里写原因。
   const makeRecheck = useCallback(async (wordId: string, usedSurface: string): Promise<RecheckOutcome> => {
-    const word = queue.find(entry => entry.id === wordId);
+    const word = recallQueueRef.current.find(entry => entry.id === wordId) ?? queue.find(entry => entry.id === wordId);
     if (!word) return '找不到这个词，无法换语境。';
-    const exclude = new Set([...flaggedRef.current, ...recheckUsedRef.current, surfaceKey(wordId, usedSurface)]);
+    const used = new Set([...recheckUsedRef.current, surfaceKey(wordId, usedSurface)]);
     const modelOn = hasQuestionModel();
     const outcome = await prepareRecheck(word, {
-      generate: modelOn ? requestModelQuestions : null, generateUsage: modelOn && usageMixEnabled() ? requestUsageTasks : null, exclude,
+      generate: modelOn ? requestModelQuestions : null, generateUsage: modelOn && usageMixEnabled() ? requestUsageTasks : null,
+      exclude: flaggedRef.current, used,
     });
     if (typeof outcome !== 'string') recheckUsedRef.current.add(surfaceKey(wordId, surfaceOf(outcome.question)));
     return outcome;

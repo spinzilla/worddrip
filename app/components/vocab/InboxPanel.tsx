@@ -18,6 +18,7 @@ import { IS_MOBILE } from '../../utils/platform';
 import { markNotionPagesImported, pullNotionInbox } from '../../utils/vocab/notion';
 import type { InboxConfirmResult } from '../../utils/vocab/types';
 import { notifyVocabChanged, onVocabChanged } from '../../utils/vocab/manualAdd';
+import NoteStructPanel from './NoteStructPanel';
 
 type Candidate = NoteCandidate;
 
@@ -77,7 +78,7 @@ const stageText = (status: PageState, now: number, started: boolean): string => 
   }
 };
 
-export default function InboxPanel({ active }: { active: boolean }) {
+function WordsInbox({ active }: { active: boolean }) {
   const mounted = useRef(true);
   const job = useNoteJob();
   const { pages, states: statuses, started, warnUnclear, candidates, source, error, notice } = job;
@@ -499,5 +500,30 @@ export default function InboxPanel({ active }: { active: boolean }) {
         <ul className="mt-2 list-inside list-disc">{result.words.map(word => <li key={word}>{word}</li>)}</ul>
       </div>}
     </section>
+  );
+}
+
+type InboxMode = 'struct' | 'words';
+const MODE_KEY = 'es.inbox.mode';
+const readMode = (): InboxMode => {
+  try { return globalThis.localStorage?.getItem(MODE_KEY) === 'words' ? 'words' : 'struct'; } catch { return 'struct'; }
+};
+
+/** 115：录入笔记有两种方式——整理成知识点（默认，保留近义/易混/多义/标签）和只抽生词（原来的方式）。 */
+export default function InboxPanel({ active }: { active: boolean }) {
+  const [mode, setMode] = useState<InboxMode>(readMode);
+  const choose = (next: InboxMode) => {
+    setMode(next);
+    try { globalThis.localStorage?.setItem(MODE_KEY, next); } catch { /* 存不了就只在本次生效 */ }
+  };
+  const tabs: [InboxMode, string][] = [['struct', '整理成知识点'], ['words', '只抽生词']];
+  return (
+    <div>
+      <div role="tablist" aria-label="录入方式" className="mb-3 flex flex-wrap gap-2">
+        {tabs.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={mode === key} data-testid={`inbox-mode-${key}`} onClick={() => choose(key)}
+          className={`press min-h-[44px] rounded-lg border px-4 text-sm ${mode === key ? 'border-ink bg-ink text-white' : 'border-line bg-page text-ink'}`}>{label}</button>)}
+      </div>
+      {mode === 'struct' ? <NoteStructPanel active={active} /> : <WordsInbox active={active} />}
+    </div>
   );
 }

@@ -233,7 +233,7 @@ const AddVideo: React.FC<Props> = ({ initialPath, initialSrt, onClose, onPractic
   };
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4 fade-in" onClick={onClose}>
+    <div className="fixed inset-0 z-[89] bg-black/40 flex items-center justify-center p-4 fade-in" onClick={onClose}>
       <Card className="w-full max-w-lg" role="dialog" aria-modal="true" aria-label={t('add.title')} onClick={e => e.stopPropagation()}>
         <div className="px-7 pt-7 pb-6 space-y-6">
           <div>

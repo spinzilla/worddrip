@@ -2,7 +2,71 @@ use chrono::{Local, SecondsFormat, Utc};
 use rusqlite::{Connection, Error, ffi};
 use std::path::{Path, PathBuf};
 
-pub const SCHEMA_VERSION: i32 = 16;
+pub const SCHEMA_VERSION: i32 = 19;
+
+/// v19（119 C 部分专项）：note_item 多一列「说明书段落」。'' = 还没归类过（打开 C 部分页时会批量让 AI 归类），
+/// 段落名或「未归类」= 已经定了。可重复执行。
+fn add_v19_columns(conn: &Connection) -> rusqlite::Result<()> {
+  add_column_if_missing(conn, "note_item", "section", "TEXT NOT NULL DEFAULT ''")
+}
+
+/// v18（116 升级词呈现）：note_item 多一列「补充常见近义词」（JSON 字符串数组，来自替换提醒那次 AI 批量请求；
+/// 只在搜索结果最底下灰色显示，不进复习、不进库）。可重复执行：已有这一列就不再加。
+fn add_v18_columns(conn: &Connection) -> rusqlite::Result<()> {
+  let has = {
+    let mut stmt = conn.prepare("PRAGMA table_info(note_item)")?;
+    let names = stmt.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    names.iter().any(|n| n == "extra_synonyms")
+  };
+  if !has {
+    conn.execute_batch("ALTER TABLE note_item ADD COLUMN extra_synonyms TEXT NOT NULL DEFAULT '[]';")?;
+  }
+  Ok(())
+}
+
+/// v17（115 笔记结构）：笔记里认出的知识点 + 词和词的关系。kind 不加 CHECK，后续卡片（119 的 fix）可以直接加新类型。
+/// batch_id / word_id / merge_log 是 115 自加的列：整批撤回要靠它们找到这批新建的行和复习词，
+/// 以及这批合并进别的关系组时追加了什么（merge_log，JSON 数组）。
+const CREATE_V17_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS note_item (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'word',
+  word_key TEXT NOT NULL DEFAULT '',
+  word TEXT NOT NULL DEFAULT '',
+  pos TEXT NOT NULL DEFAULT '',
+  gloss_zh TEXT NOT NULL DEFAULT '',
+  gloss_en TEXT NOT NULL DEFAULT '',
+  senses TEXT NOT NULL DEFAULT '[]',
+  register TEXT NOT NULL DEFAULT '',
+  usage_tip TEXT NOT NULL DEFAULT '',
+  example TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]',
+  headword_only INTEGER NOT NULL DEFAULT 0,
+  source_label TEXT NOT NULL DEFAULT '',
+  source_page TEXT NOT NULL DEFAULT '',
+  bbox TEXT NOT NULL DEFAULT '',
+  batch_id TEXT NOT NULL DEFAULT '',
+  word_id TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS note_item_key ON note_item(word_key);
+CREATE INDEX IF NOT EXISTS note_item_batch ON note_item(batch_id);
+CREATE TABLE IF NOT EXISTS word_group (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT '近义',
+  members TEXT NOT NULL DEFAULT '[]',
+  diff_note TEXT NOT NULL DEFAULT '',
+  source_label TEXT NOT NULL DEFAULT '',
+  batch_id TEXT NOT NULL DEFAULT '',
+  merge_log TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS word_group_batch ON word_group(batch_id);
+"#;
 
 const CREATE_V1_SCHEMA: &str = r#"
 CREATE TABLE upgrade_entry (
@@ -460,7 +524,8 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     // 071 同步：sync_uid、改动记录表和触发器（见 sync.rs）
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(CREATE_V13_SCHEMA)?;
-    tx.execute_batch(CREATE_V14_SCHEMA)?; // migrate_v12 给全部白名单表建触发器，表必须先在
+    tx.execute_batch(CREATE_V14_SCHEMA)?;
+    tx.execute_batch(CREATE_V17_SCHEMA)?; // migrate_v12 给全部白名单表建触发器，表必须先在
     super::sync::migrate_v12(&tx)?;
     tx.pragma_update(None, "user_version", 12)?;
     tx.commit()?;
@@ -469,7 +534,8 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     // 078 英英释义：新表 + 同步账本（migrate_v12 可重复执行，只补缺的）
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(CREATE_V13_SCHEMA)?;
-    tx.execute_batch(CREATE_V14_SCHEMA)?; // migrate_v12 给全部白名单表建触发器，表必须先在
+    tx.execute_batch(CREATE_V14_SCHEMA)?;
+    tx.execute_batch(CREATE_V17_SCHEMA)?; // migrate_v12 给全部白名单表建触发器，表必须先在
     super::sync::migrate_v12(&tx)?;
     tx.pragma_update(None, "user_version", 13)?;
     tx.commit()?;
@@ -478,6 +544,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     // 081 每日新词：候选池表 + 同步触发器（migrate_v12 可重复执行，只补缺的）
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(CREATE_V14_SCHEMA)?;
+    tx.execute_batch(CREATE_V17_SCHEMA)?;
     super::sync::migrate_v12(&tx)?;
     tx.pragma_update(None, "user_version", 14)?;
     tx.commit()?;
@@ -490,6 +557,26 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
     add_v16_columns(&tx)?;
     tx.pragma_update(None, "user_version", 16)?;
+    tx.commit()?;
+  }
+  if version <= 16 {
+    // 115 笔记结构：两张新表 + 同步触发器（migrate_v12 可重复执行，只补缺的）
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(CREATE_V17_SCHEMA)?;
+    super::sync::migrate_v12(&tx)?;
+    tx.pragma_update(None, "user_version", 17)?;
+    tx.commit()?;
+  }
+  if version <= 17 {
+    let tx = conn.unchecked_transaction()?;
+    add_v18_columns(&tx)?;
+    tx.pragma_update(None, "user_version", 18)?;
+    tx.commit()?;
+  }
+  if version <= 18 {
+    let tx = conn.unchecked_transaction()?;
+    add_v19_columns(&tx)?;
+    tx.pragma_update(None, "user_version", 19)?;
     tx.commit()?;
   }
   Ok(())
@@ -515,6 +602,7 @@ fn migrate_v15_at(conn: &Connection, today: &str) -> rusqlite::Result<()> {
   conn.pragma_update(None, "foreign_keys", "OFF")?;
   let result = (|| {
     let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(CREATE_V17_SCHEMA)?; // 下面 migrate_v12 给全部白名单表建触发器，表必须先在
     tx.execute_batch(CREATE_REVIEW_WORD_V15)?;
     tx.execute_batch(
       "INSERT INTO review_word_v15 (
@@ -647,6 +735,7 @@ ALTER TABLE review_word ADD COLUMN verification_status TEXT NOT NULL DEFAULT '�
     conn.pragma_update(None, "foreign_keys", "ON").unwrap();
     conn.execute_batch(CREATE_V13_SCHEMA).unwrap();
     conn.execute_batch(CREATE_V14_SCHEMA).unwrap();
+    conn.execute_batch(CREATE_V17_SCHEMA).unwrap();
     super::super::sync::migrate_v12(&conn).unwrap();
     conn.pragma_update(None, "user_version", 14).unwrap();
     for (id, status, level, due, note) in [
@@ -726,7 +815,7 @@ ALTER TABLE review_word ADD COLUMN verification_status TEXT NOT NULL DEFAULT '�
       .unwrap()
       .collect::<rusqlite::Result<Vec<_>>>()
       .unwrap();
-    assert_eq!(tables, ["coach_essay", "coach_top_progress", "daily_plan", "error_batch", "error_essay", "error_item", "error_todo", "error_top", "example_scene", "import_run", "quick_note", "review_definition", "review_definition_example", "review_event", "review_log", "review_word", "self_check", "sync_change", "sync_meta", "upgrade_entry", "upgrade_example", "vocab_definition_en", "vocab_example", "vocab_note", "wordpack_pick"]);
+    assert_eq!(tables, ["coach_essay", "coach_top_progress", "daily_plan", "error_batch", "error_essay", "error_item", "error_todo", "error_top", "example_scene", "import_run", "note_item", "quick_note", "review_definition", "review_definition_example", "review_event", "review_log", "review_word", "self_check", "sync_change", "sync_meta", "upgrade_entry", "upgrade_example", "vocab_definition_en", "vocab_example", "vocab_note", "word_group", "wordpack_pick"]);
   }
 
   #[test]
@@ -1251,7 +1340,7 @@ ALTER TABLE review_word ADD COLUMN verification_status TEXT NOT NULL DEFAULT '�
     for column in ["clip_video_id TEXT", "clip_video_name TEXT", "clip_start REAL", "clip_end REAL"] {
       assert!(sql_after.contains(column), "缺少 {column}：{sql_after}");
     }
-    assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0)).unwrap(), 16);
+    assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0)).unwrap(), SCHEMA_VERSION);
     let row: (String, Option<String>, Option<String>, Option<f64>, Option<f64>) = conn.query_row(
       "SELECT sentence, clip_video_id, clip_video_name, clip_start, clip_end FROM vocab_example", [],
       |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
@@ -1276,7 +1365,7 @@ ALTER TABLE review_word ADD COLUMN verification_status TEXT NOT NULL DEFAULT '�
       migrate(&conn).unwrap_or_else(|e| panic!("从 v{old_version} 升级失败：{e}"));
 
       let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-      assert_eq!(version, 16, "从 v{old_version} 升级后版本应为 16");
+      assert_eq!(version, SCHEMA_VERSION, "从 v{old_version} 升级后版本应为最新");
       let mut stmt = conn.prepare("PRAGMA table_info(vocab_example)").unwrap();
       let names: Vec<String> = stmt.query_map([], |row| row.get::<_, String>(1)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
       for column in ["clip_video_id", "clip_video_name", "clip_start", "clip_end"] {

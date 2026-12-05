@@ -50,7 +50,7 @@ export function findWordAt(x: number, y: number) {
  * 104：作答中也给「加入词库」。卡片显示的是打码后的内容，加入时用没打码的原始查词结果（prefill）；
  * 如果词典给的原形本身就是答案词，就不给按钮（否则答案词会被写进预填表单）。
  */
-export default function Lookable({ children, targets = [], zIndex = 70, className = 'contents', addSource }: {
+export default function Lookable({ children, targets = [], zIndex = 89, className = 'contents', addSource }: {
   children: React.ReactNode;
   targets?: readonly string[];
   zIndex?: number;

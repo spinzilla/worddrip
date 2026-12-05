@@ -55,7 +55,7 @@ const WatchSummary: React.FC<{
   const keepable = words ? looked.filter(w => words.can(w) && !words.kept(w)).length : 0;
 
   return (
-    <div className="fixed inset-0 z-30 bg-black/50 flex items-center justify-center p-4 fade-in" onClick={onClose}>
+    <div className="fixed inset-0 z-[86] bg-black/50 flex items-center justify-center p-4 fade-in" onClick={onClose}>
       <Card className="w-full max-w-xl max-h-[85vh] flex flex-col shadow-lift" role="dialog" aria-modal="true" aria-label={title} onClick={e => e.stopPropagation()}>
         <div className="px-6 pt-6 pb-2">
           <h3 className="text-xl font-semibold leading-tight">{title}</h3>

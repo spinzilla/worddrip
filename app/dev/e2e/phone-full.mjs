@@ -582,7 +582,7 @@ steps[5] = async () => {
 
 steps[6] = async () => {
   scope(6).status = '跳过';
-  scope(6).reason = '手机版导航只有「词库 / 设置」（utils/platform.ts navStates：mobile 只返回 VOCAB、SETTINGS），写作练习（教练页）在手机上没有入口。';
+  scope(6).reason = '手机版导航只有「笔记 / 词库 / 设置」（utils/platform.ts navStates：mobile 只返回 NOTES、VOCAB、SETTINGS），写作练习（教练页）在手机上没有入口。';
 };
 steps[7] = async () => {
   await home();

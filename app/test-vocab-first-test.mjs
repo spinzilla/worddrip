@@ -129,6 +129,6 @@ assert.equal(JSON.stringify(words), snapshot, '选词函数不能修改传入的
 assert.equal(f.seedCount([]), 0);
 assert.deepEqual(f.seedIssueOptions([]), []);
 assert.equal(f.defaultIssue([]), f.ALL_ISSUES);
-assert.deepEqual(f.firstTestBatch([], f.ALL_ISSUES), { queue: [], remaining: 0, total: 0 });
+assert.deepEqual(f.firstTestBatch([], f.ALL_ISSUES), { queue: [], limit: f.FIRST_TEST_LIMIT, remaining: 0, total: 0 });
 
 console.log('新词首考测试通过：按期选取、每批 7 个、跳过计数、剩余数量、全部按期号顺序。');

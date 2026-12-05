@@ -119,7 +119,7 @@ export const PassCard: React.FC<{
   const title = t('listen.stepDone_1');
   const start = hard ? t('listen.stepStart_drill', { n: hard }) : t('listen.stepStart_2');
   return (
-    <div className="fixed inset-0 z-30 bg-black/40 flex items-center justify-center p-4 fade-in" onClick={onClose}>
+    <div className="fixed inset-0 z-[86] bg-black/40 flex items-center justify-center p-4 fade-in" onClick={onClose}>
       <Card className="w-full max-w-lg p-6 flex flex-col gap-4 shadow-lift" role="dialog" aria-modal="true" aria-label={title} onClick={e => e.stopPropagation()}>
         <h3 className="text-xl font-semibold leading-tight">{title}</h3>
         {ask}
@@ -159,7 +159,7 @@ export const StepBar: React.FC<{ step: number; onStep: (n: number) => void; onHe
 export const IntroCard: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const t = useT();
   return (
-    <div className="fixed inset-0 z-30 bg-black/40 flex items-center justify-center p-4 fade-in" onClick={onClose}>
+    <div className="fixed inset-0 z-[86] bg-black/40 flex items-center justify-center p-4 fade-in" onClick={onClose}>
       <Card className="w-full max-w-lg p-6 flex flex-col gap-4 shadow-lift" role="dialog" aria-modal="true" aria-label={t('listen.introTitle')} onClick={e => e.stopPropagation()}>
         <h3 className="text-xl font-semibold leading-tight">{t('listen.introTitle')}</h3>
         <p className="text-sm text-mute">{t('listen.introBody')}</p>

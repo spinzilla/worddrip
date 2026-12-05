@@ -50,7 +50,7 @@ export function answerFor(prompt) {
     try { list = JSON.parse(end >= 0 ? tail.slice(0, end) : tail); } catch { /* 取不到就给空 */ }
     return {
       kind: 'scenario-batch',
-      content: JSON.stringify({ items: list.map(it => ({ id: it.id, scenario: `用 ${it.target} 说说你这周写论文时遇到的一个小难题` })) }),
+      content: JSON.stringify({ items: list.map(it => ({ id: it.id, scenario: `用 ${it.target} 说：下雨天公交晚点，上课差点迟到` })) }),
     };
   }
   if (prompt.includes('You write example sentences')) {

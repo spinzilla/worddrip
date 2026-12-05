@@ -1,7 +1,7 @@
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { getAIConfig, getEndpoint, readJsonBody } from '../aiConfig';
 import { postCompletion } from '../modelHttp';
-import type { ModelQuestionDraft, ModelQuestionRequest, UsageDraft, UsageRequest } from './recall';
+import type { ModelQuestionDraft, ModelQuestionRequest, ReverseRecallData, UsageDraft, UsageRequest } from './recall';
 
 /**
  * 复习出题的模型客户端（030）：只负责请求和解析格式，题目是否合格由 recall.ts 的 questionFromDraft 把关。
@@ -152,6 +152,35 @@ export async function requestModelQuestions(
   if (requests.length === 0) return [];
   const content = await postChat(buildQuestionPrompt(requests), options.timeoutMs);
   return parseModelQuestions(content);
+}
+
+/** 118：只有本地和同组升级词都没命中时，才让 AI 判断用户答案能否替换原说法。 */
+export function buildReverseJudgePrompt(answer: string, context: ReverseRecallData): string {
+  return `判断学生写的英文词在这里能不能替换下面的原说法。只判断意思和用法，不要求它出现在学生的笔记里。
+
+原说法：${context.plainWords.join(' · ')}
+词性：${context.pos || '未标'}
+中文：${context.chinese || '未标'}
+学生答案：${answer}
+
+如果答案是能表达这里的意思、语法也合适的英语替换词，canReplace 为 true；否则为 false。reason 用简短中文说明。
+只返回 JSON：{"canReplace":true,"reason":""}`;
+}
+
+export function parseReverseJudge(content: string): { canReplace: boolean; reason: string } {
+  const fenced = content.match(/^\s*```(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?\s*```\s*$/i);
+  let value: unknown;
+  try { value = JSON.parse(fenced ? fenced[1] : content); } catch { throw new Error('模型返回格式不正确：需要 JSON 判分结果。'); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('模型返回格式不正确：需要 JSON 判分结果。');
+  const result = value as { canReplace?: unknown; reason?: unknown };
+  if (typeof result.canReplace !== 'boolean' || typeof result.reason !== 'string' || result.reason.length > 300) {
+    throw new Error('模型返回格式不正确：需要 canReplace 和简短原因。');
+  }
+  return { canReplace: result.canReplace, reason: result.reason.trim() };
+}
+
+export async function judgeReverseRecall(answer: string, context: ReverseRecallData): Promise<{ canReplace: boolean; reason: string }> {
+  return parseReverseJudge(await postChat(buildReverseJudgePrompt(answer, context)));
 }
 
 /**

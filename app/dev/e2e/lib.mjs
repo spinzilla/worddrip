@@ -78,8 +78,15 @@ export async function open(out = mkdtempSync(path.join(os.tmpdir(), 'linguaclip-
   // Wait for what the user would see, with a plain message when it never shows.
   const see = async (loc, what, timeout) => { await loc.first().waitFor({ state: 'visible', timeout }).catch(() => { throw new Error(`没看到：${what}`); }); };
   const gone = async (loc, what, timeout) => { await loc.first().waitFor({ state: 'hidden', timeout }).catch(() => { throw new Error(`应该消失却还在：${what}`); }); };
-  const nav = name => page.getByRole('navigation').getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  // 117：启动先到「笔记」页；视频、播客、收藏在顶栏「精听」里面的小标签上。
+  const top = name => page.getByRole('navigation').getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  const nav = async name => {
+    if (!['视频', '播客', '听力句子'].includes(name)) return top(name);
+    await top('精听');
+    await page.getByRole('tab', { name: new RegExp(`^${name}`) }).click();
+  };
   const close = async () => { await browser.close().catch(() => {}); stop(); };
+  await nav('视频'); // 旧流程都从视频页开始
   return { page, url, out, errors, sample: SAMPLE, see, gone, nav, close };
 }
 
@@ -104,4 +111,5 @@ export async function seed(page, records, storage = {}) {
     for (const r of records) await saveVideoToDB(r);
   }, { records, storage });
   await page.reload();
+  await page.getByRole('navigation').getByRole('button', { name: /^精听/ }).click(); // 刷新后在笔记页，回视频页
 }

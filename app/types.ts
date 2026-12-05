@@ -6,12 +6,14 @@ export interface Subtitle {
 }
 
 export enum AppState {
+  NOTES = 'NOTES',       // 117 首页：搜索 + 我的笔记
   UPLOAD = 'UPLOAD',
   PRACTICE = 'PRACTICE',
   LIBRARY = 'LIBRARY',
   CARDS = 'CARDS',
   VOCAB = 'VOCAB',       // 已导入的学术升级库和复习库
   COACH = 'COACH',       // 错误档案只读浏览
+  PARTC = 'PARTC',       // 119 C 部分动笔前看一眼（从笔记页、词库页进）
   SETTINGS = 'SETTINGS',
   WATCH = 'WATCH',       // watch mode: the whole window is the video (components/WatchPage.tsx)
   READ = 'READ',         // reading the subtitles before practice (pro/ReaderPage.tsx)

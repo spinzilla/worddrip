@@ -17,6 +17,7 @@ const REQUIRED_TABLES: &[&str] = &[
   "error_top", "error_batch", "error_item", "error_todo", "error_essay", "review_log",
   "coach_essay", "coach_top_progress", "review_definition", "review_definition_example",
   "review_event", "vocab_note", "vocab_example", "example_scene", "quick_note", "vocab_definition_en",
+  "note_item", "word_group",
 ];
 const BACKUP_PREFIX: &str = "vocab-before-import-";
 static TRANSFER_LOCK: Mutex<()> = Mutex::new(());
@@ -305,6 +306,39 @@ mod tests {
     assert_eq!(conn.query_row("SELECT status || '|' || level || '|' || due || '|' || note FROM review_word", [], |r| r.get::<_, String>(0)).unwrap(), "L2|2|2020-01-01|进度备注");
     for table in ["review_word", "review_log", "vocab_note", "vocab_example", "vocab_definition_en", "wordpack_pick", "daily_plan", "quick_note", "upgrade_example", "review_definition_example"] {
       assert_eq!(conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap(), 1, "{table}");
+    }
+  }
+
+  /// 115：笔记知识点和关系组跟着整库搬家走；当前版本的文件缺这两张表就拒绝导入。
+  #[test]
+  fn round_trip_keeps_note_structure_and_rejects_files_missing_its_tables() {
+    let dir = Dir::new("note-structure");
+    let source = dir.0.join("source.db");
+    let target = dir.0.join("target.db");
+    {
+      let conn = schema::open(&source).unwrap();
+      conn.execute("INSERT INTO note_item (id, word_key, word, gloss_zh, batch_id, created_at, updated_at)
+        VALUES ('note:1', 'bulky', 'bulky', '笨重的', 'b1', '2026-12-03', '2026-12-03')", []).unwrap();
+      conn.execute("INSERT INTO word_group (id, kind, members, source_label, batch_id, created_at, updated_at)
+        VALUES ('grp:1', '易混', '[{\"word\":\"bulky\"},{\"word\":\"chunky\"}]', '12.3.pdf 第 2 页', 'b1', '2026-12-03', '2026-12-03')", []).unwrap();
+    }
+    schema::open(&target).unwrap();
+    let bytes = export_at(&source).unwrap();
+    import_at(&target, &bytes).unwrap();
+    {
+      let conn = schema::open(&target).unwrap();
+      let text = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+      assert_eq!(text("SELECT word || '|' || gloss_zh FROM note_item WHERE id = 'note:1'"), "bulky|笨重的");
+      assert_eq!(text("SELECT kind || '|' || source_label FROM word_group WHERE id = 'grp:1'"), "易混|12.3.pdf 第 2 页");
+    }
+    let before = fs::read(&target).unwrap();
+    for table in ["note_item", "word_group"] {
+      let broken = dir.0.join(format!("missing-{table}.db"));
+      fs::write(&broken, &bytes).unwrap();
+      Connection::open(&broken).unwrap().execute_batch(&format!("DROP TABLE {table};")).unwrap();
+      let error = import_at(&target, &fs::read(&broken).unwrap()).err().expect("缺表的文件必须拒绝");
+      assert!(error.contains("缺少必需") && error.contains(table), "{error}");
+      assert_eq!(fs::read(&target).unwrap(), before);
     }
   }
 

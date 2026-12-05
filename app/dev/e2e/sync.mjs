@@ -40,7 +40,7 @@ for (let i = 0; i < 50; i++) {
 }
 
 const ok = (name, detail = '') => console.log(`PASS ${name} ${detail}`);
-const TABLES = ['review_word', 'review_log', 'review_event', 'vocab_note', 'vocab_example', 'quick_note', 'review_definition', 'upgrade_entry'];
+const TABLES = ['review_word', 'review_log', 'review_event', 'vocab_note', 'vocab_example', 'quick_note', 'review_definition', 'upgrade_entry', 'note_item', 'word_group'];
 const counts = (dir) => {
   const db = new DatabaseSync(path.join(dir, 'vocab.db'), { readOnly: true });
   const r = Object.fromEntries(TABLES.map(t => [t, Number(db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n)]));
@@ -116,7 +116,13 @@ try {
       INSERT INTO quick_note (body, created_at, updated_at, device_id) VALUES ('A 的新随手记', '2026-02-02T06:00:00Z', '2026-02-02T06:00:00Z', 'a');
       DELETE FROM vocab_note WHERE body = '老笔记二';`);
   });
-  const ra = await session(dirs, 'a', (p) => inApp(p, `return await S.syncNow(${JSON.stringify(target)});`));
+  // 115：A 端用真实命令录一批笔记（一条知识点 + 一个易混组），随这次同步一起推上去
+  const noteBatch = {
+    batchId: 'batch-e2e-115', date: '2026-02-02',
+    items: [{ kind: 'word', word: 'notesync', glossZh: 'A 录的笔记', tags: ['好东西'], sourceLabel: '12.3.pdf 第 2 页' }],
+    groups: [{ kind: '易混', members: [{ word: 'bulky' }, { word: 'chunky' }], sourceLabel: '12.3.pdf 第 2 页' }],
+  };
+  const ra = await session(dirs, 'a', (p) => inApp(p, `await window.__TAURI_INTERNALS__.invoke('note_struct_ingest', { request: ${JSON.stringify(noteBatch)} }); return await S.syncNow(${JSON.stringify(target)});`));
   if (ra.error) throw new Error('A 同步出错：' + ra.error);
   ok('A 同步', `推 ${ra.pushed} 拉 ${ra.pulled} 跳过 ${ra.skipped}`);
   const rb2 = await session(dirs, 'b', (p) => inApp(p, `return await S.syncNow(${JSON.stringify(target)});`));
@@ -130,6 +136,11 @@ try {
     ["SELECT COUNT(*) AS n FROM quick_note WHERE body = 'A 的新随手记'", '新随手记'],
     ["SELECT COUNT(*) AS n FROM review_log WHERE word_id = 'w-new'", '新复习记录'],
   ]) if (Number(one(dirs.b.appData, sql).n) !== 1) throw new Error(`B 缺少 ${label}`);
+  const noteB = one(dirs.b.appData, "SELECT gloss_zh, batch_id FROM note_item WHERE word_key = 'notesync' AND deleted = 0");
+  if (noteB?.gloss_zh !== 'A 录的笔记' || noteB?.batch_id !== 'batch-e2e-115') throw new Error('B 缺少 A 录的 note_item：' + JSON.stringify(noteB));
+  const groupB = one(dirs.b.appData, "SELECT members FROM word_group WHERE kind = '易混' AND batch_id = 'batch-e2e-115' AND deleted = 0");
+  if (!groupB || JSON.parse(groupB.members).map(m => m.word).join() !== 'bulky,chunky') throw new Error('B 缺少 A 录的 word_group：' + JSON.stringify(groupB));
+  ok('A 录入的 note_item / word_group 已同步到 B');
   if (Number(one(dirs.b.appData, "SELECT COUNT(*) AS n FROM vocab_note WHERE body = '老笔记二'").n) !== 0) throw new Error('B 没有删掉被 A 删的笔记');
   ok('B 同步后和 A 一致，含新词/复习/笔记/随手记，删除已传到', `推 ${rb2.pushed} 拉 ${rb2.pulled} 跳过 ${rb2.skipped}；B 行数 ${JSON.stringify(cb2)}`);
 

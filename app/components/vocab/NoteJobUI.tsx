@@ -31,7 +31,7 @@ export function NoteJobToast({ onGo }: { onGo: () => void }) {
     : unseen.failed > 0 ? `笔记识别结束：有 ${unseen.failed} 页失败，去看看` : '笔记识别完成：没有认出词条';
   return (
     <div role="status" data-testid="note-job-toast" data-no-lookup=""
-      className="fixed bottom-24 left-1/2 z-[85] flex w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-1 rounded-2xl bg-ink py-1.5 pl-4 pr-1.5 text-sm text-white shadow-card fade-in md:bottom-6">
+      className="above-fab fixed bottom-24 left-1/2 z-[85] flex w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-1 rounded-2xl bg-ink py-1.5 pl-4 pr-1.5 text-sm text-white shadow-card fade-in md:bottom-6">
       <span className="min-w-0">{text}</span>
       <button type="button" data-testid="note-job-toast-go" onClick={() => { noteJob.dismissUnseen(); onGo(); }}
         className="press min-h-[36px] shrink-0 rounded-xl px-3 text-sm text-white underline">去确认</button>

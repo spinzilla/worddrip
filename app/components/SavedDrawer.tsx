@@ -14,8 +14,8 @@ const SavedDrawer: React.FC = () => {
 
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-black/40" onClick={close} />
-      <aside className="fixed inset-y-0 right-0 z-50 w-full sm:w-[360px] bg-page border-l border-line shadow-lift flex flex-col slide-in" aria-label={t('common.savedLines')}>
+      <div className="fixed inset-0 z-[87] bg-black/40" onClick={close} />
+      <aside className="fixed inset-y-0 right-0 z-[88] w-full sm:w-[360px] bg-page border-l border-line shadow-lift flex flex-col slide-in" aria-label={t('common.savedLines')}>
         <div className="h-14 px-5 flex items-center justify-between border-b border-line">
           <span className="text-lg font-semibold inline-flex items-center gap-2"><Bookmark size={18} /> {t('common.savedLines')}</span>
           <Btn square size="sm" flat onClick={close} title={t('common.close')}><X size={16} /></Btn>

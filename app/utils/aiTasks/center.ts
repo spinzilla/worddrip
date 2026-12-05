@@ -21,6 +21,10 @@ export interface AiMessage {
   thinking?: string;
   /** 用户这条气泡里显示的字（没有就显示 content）。发给模型的 content 可以带上前缀，气泡只显示用户打的字。 */
   shown?: string;
+  /** 124：这一问附的本机原图文件名（只在它是最后一问时才真的发图） */
+  images?: string[];
+  /** 124：perReply 任务里，这条回复自己的结构化结果 */
+  parsed?: unknown;
 }
 
 export interface AiTask {
@@ -41,6 +45,10 @@ export interface AiTask {
   resultKind?: string;
   /** 解析时要用的参数（093，必须能 JSON 化，和 resultKind 一起存盘）。 */
   resultArgs?: unknown;
+  /** 124：能连续追问、每条回复各带结构化结果（结果存在那条回复的 parsed 上） */
+  perReply?: boolean;
+  /** 124：界面自己要记的东西（必须能 JSON 化），追问、重试都保留 */
+  data?: unknown;
   error?: string;
   /** 重启时发现它还在「进行中」，被标成中断 */
   interrupted?: boolean;
@@ -215,7 +223,10 @@ export const createAiTaskCenter = (deps: AiCenterDeps) => {
           if (extra.parseResult) result = extra.parseResult(out.text);
           else if (registered) result = registered(out.text, current.resultArgs);
         } catch { result = undefined; }
-        const reply: AiMessage = { role: 'assistant', content: out.text, ...(out.thinking ? { thinking: out.thinking } : {}) };
+        const reply: AiMessage = {
+          role: 'assistant', content: out.text, ...(out.thinking ? { thinking: out.thinking } : {}),
+          ...(current.perReply && result !== undefined ? { parsed: result } : {}),
+        };
         patch(id, {
           status: 'done', text: out.text, thinking: out.thinking, streamed: out.streamed, result,
           messages: [...history, reply], endedAt: deps.now(), error: undefined,
@@ -294,8 +305,32 @@ export const createAiTaskCenter = (deps: AiCenterDeps) => {
       return true;
     },
 
+    /** 124：开一个还没说话的对话（不发请求），第一句由 followUp 发出。算「直接问」，受作答锁限制。 */
+    createChat(input: { title: string; source: AiTaskSource; resultKind: string; data: unknown }): CreateTaskOutcome {
+      if (lock !== null) return { ok: false, reason: `${LOCKED_TEXT}（${lock}）` };
+      const id = deps.newId();
+      const at = deps.now();
+      const task: AiTask = {
+        id, title: input.title, source: input.source, mode: 'direct', status: 'done', messages: [], text: '', thinking: '',
+        createdAt: at, endedAt: at, resultKind: input.resultKind, perReply: true, data: input.data,
+      };
+      tasks = [task, ...tasks];
+      emit(id);
+      save();
+      return { ok: true, task: find(id) ?? task };
+    },
+
+    /** 124：改任务自带的 data（不动状态和消息）。 */
+    updateData(id: string, change: (data: unknown) => unknown): boolean {
+      const task = find(id);
+      if (!task) return false;
+      patch(id, { data: change(task.data) });
+      save();
+      return true;
+    },
+
     /** 追问：把之前的问答带上再请求。任务正在跑时不行。 */
-    followUp(id: string, text: string): CreateTaskOutcome {
+    followUp(id: string, text: string, extra: { shown?: string; images?: string[]; resultArgs?: unknown } = {}): CreateTaskOutcome {
       const task = find(id);
       if (!task) return { ok: false, reason: '找不到这个任务。' };
       if (task.status === 'queued' || task.status === 'running') return { ok: false, reason: '上一条还在回答中。' };
@@ -304,9 +339,11 @@ export const createAiTaskCenter = (deps: AiCenterDeps) => {
       if (!content) return { ok: false, reason: '问题不能为空。' };
       // 上一轮没有成功收尾（最后一条是用户消息）时，先去掉它再接新问题，免得连续两条用户消息。
       const base = task.messages.at(-1)?.role === 'user' ? task.messages.slice(0, -1) : task.messages;
+      const message: AiMessage = { role: 'user', content, ...(extra.shown ? { shown: extra.shown } : {}), ...(extra.images?.length ? { images: extra.images } : {}) };
       patch(id, {
-        messages: [...base, { role: 'user', content }], status: 'queued', text: '', thinking: '',
+        messages: [...base, message], status: 'queued', text: '', thinking: '',
         error: undefined, interrupted: undefined, result: undefined, endedAt: undefined,
+        ...(extra.resultArgs !== undefined ? { resultArgs: extra.resultArgs } : {}),
       });
       save();
       pump();

@@ -342,7 +342,7 @@ fn legacy_uid_is_deterministic_and_field_sensitive() {
 
 #[test]
 fn specs_cover_the_whitelist_and_every_table_has_triggers() {
-  assert_eq!(SPECS.len(), 22);
+  assert_eq!(SPECS.len(), 24);
   let conn = db();
   for s in SPECS {
     conn.prepare(&format!("SELECT * FROM {} LIMIT 0", s.name)).unwrap();
@@ -482,4 +482,43 @@ fn listening_example_pushes_clip_and_old_schema_drops_unknown_columns() {
   assert_eq!(row, ("We stayed resilient.".into(), "自己写".into()));
   let clip_cols: i64 = old.query_row("SELECT COUNT(*) FROM pragma_table_info('vocab_example') WHERE name LIKE 'clip_%'", [], |row| row.get(0)).unwrap();
   assert_eq!(clip_cols, 0, "旧库不应新增原声列");
+}
+
+#[test]
+fn note_item_and_word_group_sync_between_two_libraries_including_undo() {
+  use super::notestruct::{ingest, undo, GroupMember, NoteGroupIn, NoteIngestRequest, NoteItemIn};
+  let a = db();
+  let b = db();
+  let to_remote = |changes: Vec<ChangeOut>, dev: &str| -> Vec<RemoteChange> {
+    changes.into_iter().map(|c| RemoteChange { table: c.table, id: c.id, updated_at: c.updated_at, deleted: c.deleted, device_id: dev.into(), data: c.data }).collect()
+  };
+  let request = NoteIngestRequest {
+    batch_id: "batch-1".into(), date: "2026-12-03".into(),
+    items: vec![NoteItemIn {
+      kind: "word".into(), word: "layout".into(), pos: String::new(), gloss_zh: "布局".into(), gloss_en: String::new(), senses: "[]".into(),
+      register: "中性".into(), example: String::new(), tags: vec!["好东西".into()], headword_only: false,
+      source_label: "12.3.pdf 第 2 页".into(), source_page: "p1.jpg".into(), bbox: String::new(), section: String::new(),
+    }],
+    groups: vec![NoteGroupIn {
+      kind: "易混".into(), diff_note: String::new(), source_label: "12.3.pdf 第 2 页".into(),
+      members: ["bulky", "chunky"].iter().map(|w| GroupMember { word: w.to_string(), word_key: String::new(), register: String::new(), role: String::new() }).collect(),
+    }],
+  };
+  ingest(&a, request, "2026-12-03T01:00:00Z").unwrap();
+  clear_dirty(&b);
+  let pushed: Vec<_> = collect(&a, 100).unwrap().into_iter().filter(|c| c.table == "note_item" || c.table == "word_group").collect();
+  assert_eq!(pushed.len(), 2, "一条笔记条目 + 一个关系组");
+  apply(&b, &to_remote(pushed, "a"), "b", None).unwrap();
+  assert_eq!(count(&b, "SELECT COUNT(*) FROM note_item WHERE word_key = 'layout' AND deleted = 0"), 1);
+  assert_eq!(count(&b, "SELECT COUNT(*) FROM word_group WHERE kind = '易混' AND deleted = 0"), 1);
+  let back: Vec<_> = collect(&b, 100).unwrap().into_iter().filter(|c| c.table == "note_item" || c.table == "word_group").collect();
+  assert!(back.is_empty(), "拉下来的笔记条目不该再推回去");
+  // A 机撤回整批，B 机收到后这批条目也消失
+  std::thread::sleep(std::time::Duration::from_millis(5));
+  clear_dirty(&a);
+  undo(&a, "batch-1", "2026-12-03T02:00:00Z").unwrap();
+  let pushed: Vec<_> = collect(&a, 100).unwrap().into_iter().filter(|c| c.table == "note_item" || c.table == "word_group").collect();
+  apply(&b, &to_remote(pushed, "a"), "b", None).unwrap();
+  assert_eq!(count(&b, "SELECT COUNT(*) FROM note_item WHERE deleted = 0"), 0);
+  assert_eq!(count(&b, "SELECT COUNT(*) FROM word_group WHERE deleted = 0"), 0);
 }

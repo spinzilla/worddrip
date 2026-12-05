@@ -1,0 +1,82 @@
+{
+  "batchId": "batch-119",
+  "date": "2026-12-03",
+  "items": [
+    {
+      "kind": "fix",
+      "word": "speaking of",
+      "pos": "",
+      "glossZh": "",
+      "glossEn": "regarding / in terms of",
+      "senses": "[]",
+      "register": "",
+      "example": "",
+      "tags": [],
+      "headwordOnly": false,
+      "sourceLabel": "11.24.pdf 第 12 页",
+      "sourcePage": "p12.jpg",
+      "bbox": "[0.1,0.2,0.3,0.04]"
+    },
+    {
+      "kind": "fix",
+      "word": "for the sake of",
+      "pos": "",
+      "glossZh": "",
+      "glossEn": "for",
+      "senses": "[]",
+      "register": "",
+      "example": "",
+      "tags": [],
+      "headwordOnly": false,
+      "sourceLabel": "11.24.pdf 第 12 页",
+      "sourcePage": "p12.jpg",
+      "bbox": ""
+    },
+    {
+      "kind": "fix",
+      "word": "at the size of",
+      "pos": "",
+      "glossZh": "说尺寸要用 dimensions",
+      "glossEn": "with the dimensions of",
+      "senses": "[]",
+      "register": "",
+      "example": "",
+      "tags": [],
+      "headwordOnly": false,
+      "sourceLabel": "11.24.pdf 第 12 页",
+      "sourcePage": "p12.jpg",
+      "bbox": ""
+    },
+    {
+      "kind": "fix",
+      "word": "easily",
+      "pos": "",
+      "glossZh": "",
+      "glossEn": "with ease / straightforwardly",
+      "senses": "[]",
+      "register": "",
+      "example": "",
+      "tags": [],
+      "headwordOnly": false,
+      "sourceLabel": "11.24.pdf 第 12 页",
+      "sourcePage": "p12.jpg",
+      "bbox": ""
+    },
+    {
+      "kind": "rule",
+      "word": "Good vocabulary range but need to put priority on clarity, and watch out for over-interpretations",
+      "pos": "",
+      "glossZh": "",
+      "glossEn": "",
+      "senses": "[]",
+      "register": "",
+      "example": "",
+      "tags": [],
+      "headwordOnly": false,
+      "sourceLabel": "11.24.pdf 第 12 页",
+      "sourcePage": "p12.jpg",
+      "bbox": ""
+    }
+  ],
+  "groups": []
+}

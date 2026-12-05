@@ -147,33 +147,41 @@ export async function start({ port = 9337, runId, runDir, timeoutMs = Number(pro
 
   const logFile = path.join(p.logs, 'tauri-dev.log');
   const fd = fs.openSync(logFile, 'a');
-  const devArgs = ['--config', hiddenWindowConfig(p)];
-  // 077：ES_E2E_EXTRA_CONFIG 指向一个 tauri 配置覆盖文件（例如把更新清单地址指到本机）；没设时和以前一样。
-  if (process.env.ES_E2E_EXTRA_CONFIG) devArgs.push('--config', process.env.ES_E2E_EXTRA_CONFIG);
-  // 2026-11-26 弹窗修复：Windows 上 detached = DETACHED_PROCESS，tauri dev 没有控制台，
-  // 它再起的 rustc、cargo、npm run dev、powershell 每个都会新开一个可见窗口（默认终端是 Windows Terminal 时尤其明显）。
-  // 不 detached 时 tauri dev 和全部子孙共用本脚本的（隐藏）控制台，一个窗口都不弹；
-  // 代价是本脚本退出时 Node 会连带结束整棵进程树——测试脚本本来就会在结束前 stop()，正好不留残留。
-  // 命令行 `start` 要在脚本退出后继续跑，只能保留 detached（会有几下闪窗）。
+  const env = buildEnv(p, port);
+  if (process.env.ES_E2E_READY_BINARY) { env.TAURI_ENV_PLATFORM ||= 'windows'; env.TAURI_ENV_DEBUG ||= 'true'; }
   const detached = keepAfterExit || process.platform !== 'win32';
-  const child = spawn(process.execPath, [tauriJs, 'dev', ...devArgs], {
-    cwd: APP_DIR,
-    env: buildEnv(p, port),
-    stdio: ['ignore', fd, fd],
-    windowsHide: true,
-    detached,
-  });
-  if (detached) child.unref();
-  const rootEntry = { pid: child.pid, ctime: null };
-  log(`已启动 tauri dev（根进程 PID ${child.pid}），运行目录：${runDir}${SHOW_WINDOW ? '' : '；窗口隐藏、不抢焦点（要看窗口设 ES_E2E_SHOW_WINDOW=1）'}`);
-  log(`日志：${logFile}；首次编译可能要几分钟`);
+  let children;
+  if (process.env.ES_E2E_READY_BINARY) {
+    // 125：已有开发实例占着默认 linguaclip.exe 时，直接用另行链接好的新后端；仍由本启动器隔离数据并负责收尾。
+    children = [
+      spawn(process.execPath, [path.join(APP_DIR, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', String(DEV_PORT), '--strictPort'], {
+        cwd: APP_DIR, env, stdio: ['ignore', fd, fd], windowsHide: true, detached,
+      }),
+      spawn(process.env.ES_E2E_READY_BINARY, [], {
+        cwd: path.join(APP_DIR, 'src-tauri'), env, stdio: ['ignore', fd, fd], windowsHide: true, detached,
+      }),
+    ];
+    log(`已启动现成后端（PID ${children[1].pid}）和 Vite（PID ${children[0].pid}），运行目录：${runDir}`);
+  } else {
+    const devArgs = ['--config', hiddenWindowConfig(p)];
+    // 077：ES_E2E_EXTRA_CONFIG 指向一个 tauri 配置覆盖文件（例如把更新清单地址指到本机）；没设时和以前一样。
+    if (process.env.ES_E2E_EXTRA_CONFIG) devArgs.push('--config', process.env.ES_E2E_EXTRA_CONFIG);
+    // 不 detached 时所有子孙共用隐藏控制台；脚本退出时也会连带结束，stop() 仍负责正常收尾。
+    children = [spawn(process.execPath, [tauriJs, 'dev', ...devArgs], {
+      cwd: APP_DIR, env, stdio: ['ignore', fd, fd], windowsHide: true, detached,
+    })];
+    log(`已启动 tauri dev（根进程 PID ${children[0].pid}），运行目录：${runDir}${SHOW_WINDOW ? '' : '；窗口隐藏、不抢焦点（要看窗口设 ES_E2E_SHOW_WINDOW=1）'}`);
+  }
+  if (detached) children.forEach(child => child.unref());
+  const rootEntries = children.map(child => ({ pid: child.pid, ctime: null }));
+  log(`日志：${logFile}`);
 
   const state = {
     runDir,
     port,
     startedAt: new Date().toISOString(),
-    rootPid: child.pid,
-    pids: [rootEntry],
+    rootPid: children[0].pid,
+    pids: rootEntries,
     stoppedAt: null,
   };
   writeState(runDir, state);
@@ -183,13 +191,13 @@ export async function start({ port = 9337, runId, runDir, timeoutMs = Number(pro
   while (Date.now() < deadline) {
     await sleep(2000);
     const snap = snapshot();
-    const root = snap.find(x => x.pid === child.pid);
-    if (!root) {
-      throw new Error(`tauri dev 提前退出了，最后的日志：\n${tail(logFile)}`);
+    const roots = rootEntries.map(entry => snap.find(x => x.pid === entry.pid));
+    if (roots.some(root => !root)) {
+      throw new Error(`开发进程提前退出了，最后的日志：\n${tail(logFile)}`);
     }
-    rootEntry.ctime = root.ctime;
-    state.rootCtime = root.ctime;
-    state.pids = descendantsOf([child.pid], snap).map(x => ({ pid: x.pid, ctime: x.ctime, name: x.name }));
+    rootEntries.forEach((entry, index) => { entry.ctime = roots[index].ctime; });
+    state.rootCtime = roots[0].ctime;
+    state.pids = descendantsOf(rootEntries.map(entry => entry.pid), snap).map(x => ({ pid: x.pid, ctime: x.ctime, name: x.name }));
     writeState(runDir, state);
     if (await pageReady(port)) {
       ready = true;

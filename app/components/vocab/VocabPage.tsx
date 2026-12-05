@@ -22,6 +22,7 @@ import useQuickNoteCount from './useQuickNoteCount';
 import useVocabWordCount from './useVocabWordCount';
 import { NoteJobBadge } from './NoteJobUI';
 import { consumeOpenInbox, onOpenInbox } from '../../utils/vocab/noteJob';
+import { openPartC } from '../../utils/vocab/partcNav';
 
 type View = 'browse' | 'listening' | 'scenes' | 'inbox' | 'import' | 'export' | 'quicknotes';
 
@@ -38,8 +39,8 @@ function FabMenu({ count, onQuick }: { count: number; onQuick: () => void }) {
   const item = 'press fab-item inline-flex min-h-[44px] items-center gap-2 rounded-full bg-page px-4 text-sm text-ink shadow-lift';
   return (
     <div data-no-lookup="" data-testid="vocab-fab">
-      {open && <div className="fixed inset-0 z-40 bg-ink/25 fade-in" data-testid="vocab-fab-backdrop" onClick={() => setOpen(false)} />}
-      <div data-fab="" className="fixed right-4 z-40 flex flex-col items-end gap-3" style={{ bottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))' }}>
+      {open && <div className="fixed inset-0 z-[87] bg-ink/25 fade-in" data-testid="vocab-fab-backdrop" onClick={() => setOpen(false)} />}
+      <div data-fab="" className={`fixed right-4 ${open ? 'z-[87]' : 'z-40'} flex flex-col items-end gap-3`} style={{ bottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))' }}>
         {open && (
           <>
             <button type="button" onClick={() => pick(() => openManualAdd())} data-testid="vocab-add" className={item} style={{ animationDelay: '60ms' }}>
@@ -64,6 +65,7 @@ export default function VocabPage() {
   const t = useT();
   // 识别完成提示条点了「去确认」：直接落在录笔记（词库页还没挂载时靠挂载时读标记，已挂载时靠事件）。
   const [view, setView] = useState<View>(() => consumeOpenInbox() ? 'inbox' : 'browse');
+  const openedInbox = useRef(view === 'inbox');
   // 「今天」卡片的「开始复习」：给到期面板一个新的请求编号，由它自己出题（和以前一样只负责打开）。
   const [dueStart, setDueStart] = useState(0);
   // 离开「导入」时让到期 / 首考重新读一次（刚导入的词要能出现）；其余切换不重读，复习区不闪。
@@ -106,6 +108,8 @@ export default function VocabPage() {
     setView(next);
   };
   switchViewRef.current = switchView;
+  // 117：从别的页面点「录入笔记」/「去确认」过来时，录笔记在复习区下面，滚到能看见的地方。
+  useEffect(() => { if (openedInbox.current) tabsRef.current?.scrollIntoView({ block: 'start' }); }, []);
   useLayoutEffect(() => {
     const tabs = tabsRef.current;
     const body = bodyRef.current;
@@ -158,6 +162,8 @@ export default function VocabPage() {
             <DuePanel refreshKey="m" startRequest={dueStart} />
             <FirstTestPanel refreshKey="m" />
           </div>
+          <button type="button" onClick={openPartC} data-testid="vocab-partc"
+            className="press mb-3 min-h-[44px] w-full rounded-full border border-clay/50 bg-clay-soft px-4 text-sm text-ink">C 部分动笔前看一眼</button>
           {/* 065：四个视图一条分段切换条（浅底 + 选中白底），四段等宽一行；随手记未整理数做成右上角小角标，不占宽度。 */}
           <div ref={tabsRef} className="mb-4 grid grid-cols-4 gap-0.5 rounded-full border border-line bg-paper p-1" role="tablist" aria-label="词库视图" data-testid="vocab-segments">
             {SEGMENTS.map(([key, text]) => (
@@ -193,7 +199,9 @@ export default function VocabPage() {
           {/* 067：电脑版跟手机同一套设计：页头 → 复习区始终在上 → 听力卡小入口 → 分段切换条 → 内容。 */}
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <h1 className="text-2xl font-semibold text-ink">{t('nav.vocab')}</h1>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={openPartC} data-testid="vocab-partc"
+                className="press inline-flex items-center rounded-full border border-clay/50 bg-clay-soft px-4 py-2 text-sm text-ink">C 部分动笔前看一眼</button>
               <button type="button" onClick={openQuickNote} data-testid="quicknote-quick" title="随手记（Ctrl+M）"
                 className="press inline-flex items-center gap-1.5 rounded-full border border-line bg-page px-4 py-2 text-sm text-ink hover:border-ink/30">
                 <PencilLine size={15} />随手记<kbd className="ml-0.5 rounded border border-line px-1 text-[10px] font-normal text-mute">Ctrl+M</kbd>

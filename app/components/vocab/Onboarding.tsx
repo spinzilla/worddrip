@@ -237,7 +237,7 @@ export default function OnboardingHost({ onFinished }: { onFinished?: () => void
   const recommended = recommend(result?.level.estimate ?? 0);
 
   return (
-    <div className="fixed inset-0 z-[70] flex flex-col overflow-y-auto bg-paper pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]" role="dialog" aria-modal="true" aria-label="新手引导" data-testid="onboarding">
+    <div className="fixed inset-0 z-[89] flex flex-col overflow-y-auto bg-paper pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]" role="dialog" aria-modal="true" aria-label="新手引导" data-testid="onboarding">
       <div className="mx-auto flex w-full max-w-lg flex-1 flex-col px-5 pb-8 pt-4">
         <div className="mb-4 flex items-center justify-between gap-3">
           {single ? <span className="text-xs text-mute">{step === 'goal' ? '重新选目标' : '重新测词汇量'}</span>

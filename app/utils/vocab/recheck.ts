@@ -1,4 +1,4 @@
-import { prepareRecallRound, surfaceKey, surfaceOf, usageFromDraft, usageRequest } from './recall';
+import { definitionQuestion, prepareRecallRound, surfaceKey, surfaceOf, usageFromDraft, usageRequest } from './recall';
 import type { ModelQuestionGenerator, QuestionWord, RecallQuestion, UsageGenerator } from './recall';
 
 /**
@@ -14,8 +14,10 @@ export interface RecheckOptions {
   generate: ModelQuestionGenerator | null;
   /** 造句出题（没配模型传 null）。 */
   generateUsage: UsageGenerator | null;
-  /** 不能再出的题面（用户标过出错的、本轮已用过的、首轮那道）。 */
+  /** 用户标过「这题出错了」的题面。 */
   exclude: ReadonlySet<string>;
+  /** 本轮已经练过的题面；排重逻辑相同，但没题可换时要和「用户标错」分开提示。 */
+  used?: ReadonlySet<string>;
   /** 提示语里的名词，新词首考传「新词」。 */
   noun?: string;
 }
@@ -50,10 +52,31 @@ export async function composeRecheck(
 
 /** 复检出题：先试造句；不行回退到原来的填空，并在 note 里写明原因。 */
 export async function prepareRecheck(word: QuestionWord, options: RecheckOptions): Promise<RecheckOutcome> {
-  const composed = await composeRecheck(word, options.generateUsage, options.exclude);
+  const exclude = new Set([...options.exclude, ...(options.used ?? [])]);
+  const modelOn = options.generate !== null;
+  const composed = await composeRecheck(word, options.generateUsage, exclude);
   if ('question' in composed) return { question: composed.question, note: '' };
-  const round = await prepareRecallRound([word], {
-    generate: options.generate, limit: 1, exclude: options.exclude, requireContext: true, ...(options.noun ? { noun: options.noun } : {}),
+  if (word.reverseRecall && !options.generateUsage) {
+    const fill = definitionQuestion(word, '没配置 AI 模型，反向回想题改用英文释义填空。');
+    if (!fill) {
+      return modelOn
+        ? `${composed.reason}这个词没有能换的题面。`
+        : `${composed.reason}这个词没有能换的题面，配好 AI 后可以出造句题。`;
+    }
+    const key = surfaceKey(word.id, surfaceOf(fill));
+    if (options.exclude.has(key)) {
+      return `${composed.reason}这道英文释义题面你标过「这题出错了」，不再使用。`;
+    }
+    if (options.used?.has(key)) {
+      return `${composed.reason}这个题面刚练过，没有别的题面可换了。${modelOn ? '' : '配好 AI 后可以出造句题。'}`;
+    }
+    return { question: fill, note: '没配置 AI 模型，造句题要 AI 出题和判分。这次复检改用英文释义填空。' };
+  }
+  // 反向回想题自身不是可复检的语境题；造句失败后按普通词条重新找例句 / 释义，
+  // 避免把原反向题重新生成后误报成「没有别的语境」或「用户标过题面出错」。
+  const recheckWord = word.reverseRecall ? { ...word, reverseRecall: undefined } : word;
+  const round = await prepareRecallRound([recheckWord], {
+    generate: options.generate, limit: 1, exclude: options.exclude, used: options.used, requireContext: true, ...(options.noun ? { noun: options.noun } : {}),
   });
   const question = round.questions[0];
   // 填空也出不了时，把造句没出成的原因一起带上，用户才知道为什么什么题都没有。

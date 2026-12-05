@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, RefreshCw, Search, X } from 'lucide-react';
 import DefinitionFillBar from './DefinitionFillBar';
+import NoteLookupCard from './NoteLookupCard';
+import { NotesFilters, NotesList, TableDetail } from './NotesHome';
+import type { HomeFilter } from './NotesHome';
+import { consumeSearchFocus, homeMemory, onSearchFocus } from '../../utils/vocab/homeSearch';
+import { IS_MOBILE } from '../../utils/platform';
+import UsageTipBar from './UsageTipBar';
+import { useNoteStruct } from './useNoteStruct';
 import { vocabApi } from '../../utils/vocab/api';
 import { createLatestGate, emptyBrowse, isBrowseEmpty } from '../../utils/vocab/browse';
 import {
@@ -48,6 +55,8 @@ interface Props {
   onGoImport: () => void;
   /** 手机版不显示「去导入」（整库搬家由 060 另做）。 */
   hideImport?: boolean;
+  /** 117「笔记」首页：大搜索框 + 没输入时的笔记列表；搜索和详情和词库页是同一套。 */
+  home?: boolean;
 }
 
 const rowClass = 'vocab-row press';
@@ -126,7 +135,7 @@ function SelfCheckRow({ item, query, selected, onSelect }: { item: BrowseSelfChe
   );
 }
 
-export default function BrowsePanel({ active, onGoImport, hideImport }: Props) {
+export default function BrowsePanel({ active, onGoImport, hideImport, home }: Props) {
   const lang = useLang();
   const gateRef = useRef(createLatestGate());
   const detailRef = useRef<HTMLDivElement>(null);
@@ -135,7 +144,10 @@ export default function BrowsePanel({ active, onGoImport, hideImport }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [view, setView] = useState<View>('search');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => home ? homeMemory.query : '');
+  const [filter, setFilter] = useState<HomeFilter>(() => home ? homeMemory.filter : { tag: '', type: null });
+  const [tableId, setTableId] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
   const [sort, setSort] = useState<SortMode>('relevance');
   const [status, setStatus] = useState<StatusGroup | 'all'>('all');
   const [verification, setVerification] = useState<VerificationStatus | '全部'>('全部');
@@ -189,13 +201,14 @@ export default function BrowsePanel({ active, onGoImport, hideImport }: Props) {
   // 042：手动加词、收件箱入库后列表立即重读（保留搜索词和筛选），新词马上能搜到。
   useEffect(() => onVocabChanged(load), [load]);
 
-  const library = useMemo(() => buildLibrary(data, groupNotes(notes)), [data, notes]);
+  const struct = useNoteStruct(active);
+  const library = useMemo(() => buildLibrary(data, groupNotes(notes), struct), [data, notes, struct]);
   const mergedWords = useMemo(() => mergeListeningWords(library.words, cards ?? []), [library.words, cards]);
   const mergedByKey = useMemo(() => new Map(mergedWords.map(item => [item.key, item])), [mergedWords]);
   const sourceCounts = listeningCounts(mergedWords);
   const listeningByKey = useMemo(() => new Map(mergedWords.filter(item => item.listeningCards.length > 0).map(item => [item.key, { word: item.word, cards: item.listeningCards }])), [mergedWords]);
   const options = { sort, status, verification, notes: noteFilter };
-  const hits = useMemo(() => view === 'search' ? searchLibrary(library, query, options) : [], [library, query, sort, status, verification, noteFilter, view]);
+  const hits = useMemo(() => view === 'search' ? searchLibrary(library, query, { ...options, noteBlock: sourceFilter === 'all' }) : [], [library, query, sort, status, verification, noteFilter, sourceFilter, view]);
   const issues = useMemo(() => view === 'issues' ? groupByIssue(library, query, options) : [], [library, query, status, verification, noteFilter, view]);
   const upgrades = useMemo(() => view === 'upgrades' ? filterUpgradeGroups(library, query) : [], [library, query, view]);
   const selfChecks = useMemo(() => {
@@ -203,7 +216,10 @@ export default function BrowsePanel({ active, onGoImport, hideImport }: Props) {
     const q = query.trim().toLowerCase();
     return q ? library.selfChecks.filter(item => item.text.toLowerCase().includes(q)) : library.selfChecks;
   }, [library, query, view]);
-  const visibleHits = useMemo(() => hits.filter(hit => {
+  // 116「想说 X 时，你记过」排在最前面，单独渲染；按单词来源筛选时不显示，里面的词改作普通结果。
+  const lookupHit = hits[0]?.kind === 'lookup' ? hits[0] : null;
+  const visibleHits = useMemo(() => hits.filter((hit): hit is Exclude<Hit, { kind: 'lookup' }> => {
+    if (hit.kind === 'lookup') return false;
     if (sourceFilter === 'all') return true;
     if (hit.kind !== 'word') return false;
     const listening = (mergedByKey.get(hit.word.key)?.listeningCards.length ?? 0) > 0;
@@ -214,13 +230,39 @@ export default function BrowsePanel({ active, onGoImport, hideImport }: Props) {
     return filterListeningWords(mergedWords.filter(item => !item.vocab && listeningWordMatches(item, query)), sourceFilter);
   }, [view, sourceFilter, status, verification, noteFilter, mergedWords, query]);
 
+  const narrow = () => window.matchMedia('(max-width: 899px)').matches;
+  // 窄屏时列表被隐藏、详情顶上来，滚回详情顶部。
+  const revealDetail = () => window.requestAnimationFrame(() => {
+    const element = detailRef.current;
+    if (element && narrow()) element.scrollIntoView({ block: 'start' });
+  });
   const open = (next: Selection) => {
     setSelection(next);
-    // 窄屏时列表被隐藏、详情顶上来，滚回详情顶部。
-    window.requestAnimationFrame(() => {
-      const element = detailRef.current;
-      if (element && window.matchMedia('(max-width: 899px)').matches) element.scrollIntoView({ block: 'start' });
-    });
+    setTableId('');
+    revealDetail();
+  };
+  const openTable = (id: string) => { setSelection(null); setTableId(id); revealDetail(); };
+  const closeDetail = () => { setSelection(null); setTableId(''); };
+
+  // 117 首页：搜索词和筛选离开页面后还在（快捷键呼出时全选旧内容）。
+  useEffect(() => { if (home) Object.assign(homeMemory, { query, filter }); }, [home, query, filter]);
+  // 进页面自动聚焦（手机上不弹键盘，点一下再弹）；快捷键呼出时聚焦并全选。
+  useEffect(() => {
+    if (!home) return undefined;
+    const focus = () => {
+      consumeSearchFocus();
+      if (narrow()) closeDetail(); // 窄屏详情开着时列表看不见，先收起
+      inputRef.current?.focus();
+      inputRef.current?.select();
+      inputRef.current?.scrollIntoView({ block: 'nearest' });
+    };
+    if (consumeSearchFocus()) focus();
+    else if (!IS_MOBILE) inputRef.current?.focus();
+    return onSearchFocus(focus);
+  }, [home]);
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    if (home && narrow()) closeDetail();
   };
   const isSelected = (kind: Selection['kind'], id: string) => selection?.kind === kind && selection.id === id;
 
@@ -238,11 +280,11 @@ export default function BrowsePanel({ active, onGoImport, hideImport }: Props) {
     onDeleted: id => setNotes(current => removeNote(current, id)),
   };
 
-  if (loading && isBrowseEmpty(data) && cards === null && !error) {
+  if (!home && loading && isBrowseEmpty(data) && cards === null && !error) {
     return <p className="text-sm text-mute" role="status">正在读取词库…</p>;
   }
 
-  if (error) {
+  if (!home && error) {
     return (
       <div role="alert" className="rounded-xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
         <div className="vocab-wrap">{error}</div>
@@ -253,7 +295,7 @@ export default function BrowsePanel({ active, onGoImport, hideImport }: Props) {
     );
   }
 
-  if (isBrowseEmpty(data) && mergedWords.length === 0) {
+  if (!home && isBrowseEmpty(data) && mergedWords.length === 0) {
     return (
       <section className="rounded-2xl border border-line bg-page p-6 text-center" data-testid="vocab-empty">
         <h2 className="text-base font-semibold text-ink">词库还是空的</h2>
@@ -271,7 +313,7 @@ export default function BrowsePanel({ active, onGoImport, hideImport }: Props) {
   let shown = 0;
   let total = 0;
   if (view === 'search') {
-    shown = visibleHits.length + listeningOnly.length;
+    shown = visibleHits.length + listeningOnly.length + (lookupHit?.hidden ?? 0);
     total = ((trimmed || noteFilter !== 'all') && !reviewFiltered ? library.words.length + library.upgrades.length + library.selfChecks.length : library.words.length)
       + mergedWords.filter(item => !item.vocab).length;
   } else if (view === 'issues') {
@@ -284,25 +326,82 @@ export default function BrowsePanel({ active, onGoImport, hideImport }: Props) {
   const countText = filtering ? `匹配 ${shown} / 共 ${total} 条` : view === 'issues' ? `共 ${issues.length} 期 ${total} 条` : `共 ${total} 条`;
   const viewHint = VIEWS.find(item => item.key === view)?.hint ?? '';
 
+  const searchBox = (
+    <div className="relative">
+      <Search className={`pointer-events-none absolute top-1/2 -translate-y-1/2 text-mute ${home ? 'left-4' : 'left-3.5'}`} size={home ? 22 : 18} />
+      <input
+        ref={inputRef}
+        type="search"
+        value={query}
+        onChange={event => changeQuery(event.target.value)}
+        placeholder={home ? '查一个词，或想说的意思' : '查一个词，或想表达的中文意思（如「加剧」）'}
+        aria-label={home ? '搜索笔记和词库' : '搜索词库'}
+        data-testid={home ? 'home-search' : 'vocab-search'}
+        className={`vocab-search w-full min-w-0 rounded-2xl border bg-page text-ink ${home ? 'border-ink/25 py-4 pl-12 pr-12 text-lg shadow-card' : 'border-line py-3 pl-11 pr-11 text-base'}`}
+      />
+      {query && (
+        <button type="button" onClick={() => { changeQuery(''); inputRef.current?.focus(); }} aria-label="清空搜索" className="press absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-mute hover:text-ink">
+          <X size={16} />
+        </button>
+      )}
+    </div>
+  );
+
+  const searchList = (
+    <div className="vocab-list" data-testid="vocab-list">
+      {lookupHit && <NoteLookupCard lookup={lookupHit.lookup} library={library} selectedId={selection?.kind === 'word' ? selection.id : ''} onOpen={id => open({ kind: 'word', id })} />}
+      {!lookupHit && visibleHits.length === 0 && listeningOnly.length === 0 && <NoResult filtering={filtering || sourceFilter !== 'all'} />}
+      {visibleHits.map(hit => hit.kind === 'word'
+        ? <WordRow key={hit.id} hit={hit} query={trimmed} selected={isSelected('word', hit.id)} noteCount={notesForWord(library, hit.word.word).length} listening={(mergedByKey.get(hit.word.key)?.listeningCards.length ?? 0) > 0} onSelect={() => open({ kind: 'word', id: hit.id })} />
+        : hit.kind === 'upgrade'
+          ? <UpgradeRow key={hit.id} group={hit.upgrade} query={trimmed} reason={hit.reason} selected={isSelected('upgrade', hit.id)} onSelect={() => open({ kind: 'upgrade', id: hit.id })} />
+          : <SelfCheckRow key={hit.id} item={hit.selfCheck} query={trimmed} selected={isSelected('selfCheck', hit.id)} onSelect={() => open({ kind: 'selfCheck', id: hit.id })} />)}
+      {listeningOnly.map(item => <ListeningRow key={item.key} item={item} query={trimmed} selected={isSelected('listening', item.key)} onSelect={() => open({ kind: 'listening', id: item.key })} />)}
+    </div>
+  );
+
+  const table = tableId ? library.struct.tables.find(item => item.id === tableId) : undefined;
+  const hasDetail = selection !== null || !!table;
+  const detailColumn = (
+    <div ref={detailRef} className="vocab-detail-col min-w-0">
+      {hasDetail && (
+        <button type="button" onClick={closeDetail} className="vocab-back press mb-3 inline-flex items-center gap-1 rounded-full border border-line px-3 py-1.5 text-sm text-ink" data-testid="vocab-back">
+          <ArrowLeft size={14} />返回列表
+        </button>
+      )}
+      {table
+        ? <TableDetail item={table} />
+        : <EntryDetail selection={selection} library={library} query={trimmed} onOpen={open} onReviewMetadataSaved={reviewMetadataSaved} noteHandlers={noteHandlers} listeningByKey={listeningByKey} />}
+    </div>
+  );
+
+  if (home) {
+    return (
+      <section data-testid="notes-home">
+        {searchBox}
+        {error && (
+          <div role="alert" className="mt-3 rounded-xl border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+            <div className="vocab-wrap">{error}</div>
+            <button type="button" onClick={load} className="press mt-2 rounded-lg border border-danger/30 bg-page px-3 py-1.5 text-danger"><RefreshCw className="mr-1.5 inline" size={14} />重试</button>
+          </div>
+        )}
+        {!trimmed && <NotesFilters library={library} filter={filter} onChange={next => { setFilter(next); closeDetail(); }} />}
+        <div className="vocab-browse mt-3" data-has-detail={hasDetail}>
+          <div className="vocab-list-col min-w-0">
+            {!trimmed
+              ? <NotesList library={library} filter={filter} loading={loading} selected={tableId || (selection?.kind === 'word' ? selection.id : '')} onOpenWord={id => open({ kind: 'word', id })} onOpenTable={openTable} />
+              : loading && isBrowseEmpty(data) ? <p className="text-sm text-mute" role="status">正在读取词库…</p> : searchList}
+          </div>
+          {/* 还没点开任何东西时，宽屏右边不放空的详情框，列表占满。 */}
+          {hasDetail && detailColumn}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="rounded-2xl border border-line bg-page p-4 md:p-5" data-testid="vocab-browse">
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mute" size={18} />
-        <input
-          type="search"
-          value={query}
-          onChange={event => setQuery(event.target.value)}
-          placeholder="查一个词，或想表达的中文意思（如「加剧」）"
-          aria-label="搜索词库"
-          data-testid="vocab-search"
-          className="vocab-search w-full min-w-0 rounded-2xl border border-line bg-page py-3 pl-11 pr-11 text-base text-ink"
-        />
-        {query && (
-          <button type="button" onClick={() => setQuery('')} aria-label="清空搜索" className="press absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-mute hover:text-ink">
-            <X size={16} />
-          </button>
-        )}
-      </div>
+      {searchBox}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <div className="vocab-tabs" role="tablist" aria-label="词库视图">
@@ -325,6 +424,7 @@ export default function BrowsePanel({ active, onGoImport, hideImport }: Props) {
       </div>
 
       <DefinitionFillBar words={library.words} />
+      <UsageTipBar struct={struct} />
 
       {view !== 'upgrades' && (
         <div className="vocab-filters mt-3" data-testid="vocab-filters">
@@ -377,17 +477,7 @@ export default function BrowsePanel({ active, onGoImport, hideImport }: Props) {
 
       <div className="vocab-browse mt-3" data-has-detail={selection !== null}>
         <div className="vocab-list-col min-w-0">
-          {view === 'search' && (
-            <div className="vocab-list" data-testid="vocab-list">
-              {visibleHits.length === 0 && listeningOnly.length === 0 && <NoResult filtering={filtering || sourceFilter !== 'all'} />}
-              {visibleHits.map(hit => hit.kind === 'word'
-                ? <WordRow key={hit.id} hit={hit} query={trimmed} selected={isSelected('word', hit.id)} noteCount={notesForWord(library, hit.word.word).length} listening={(mergedByKey.get(hit.word.key)?.listeningCards.length ?? 0) > 0} onSelect={() => open({ kind: 'word', id: hit.id })} />
-                : hit.kind === 'upgrade'
-                  ? <UpgradeRow key={hit.id} group={hit.upgrade} query={trimmed} reason={hit.reason} selected={isSelected('upgrade', hit.id)} onSelect={() => open({ kind: 'upgrade', id: hit.id })} />
-                  : <SelfCheckRow key={hit.id} item={hit.selfCheck} query={trimmed} selected={isSelected('selfCheck', hit.id)} onSelect={() => open({ kind: 'selfCheck', id: hit.id })} />)}
-              {listeningOnly.map(item => <ListeningRow key={item.key} item={item} query={trimmed} selected={isSelected('listening', item.key)} onSelect={() => open({ kind: 'listening', id: item.key })} />)}
-            </div>
-          )}
+          {view === 'search' && searchList}
 
           {view === 'issues' && (
             <div className="vocab-list space-y-2" data-testid="vocab-list">
@@ -437,14 +527,7 @@ export default function BrowsePanel({ active, onGoImport, hideImport }: Props) {
           )}
         </div>
 
-        <div ref={detailRef} className="vocab-detail-col min-w-0">
-          {selection && (
-            <button type="button" onClick={() => setSelection(null)} className="vocab-back press mb-3 inline-flex items-center gap-1 rounded-full border border-line px-3 py-1.5 text-sm text-ink" data-testid="vocab-back">
-              <ArrowLeft size={14} />返回列表
-            </button>
-          )}
-          <EntryDetail selection={selection} library={library} query={trimmed} onOpen={open} onReviewMetadataSaved={reviewMetadataSaved} noteHandlers={noteHandlers} listeningByKey={listeningByKey} />
-        </div>
+        {detailColumn}
       </div>
     </section>
   );

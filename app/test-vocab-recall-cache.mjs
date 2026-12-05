@@ -44,6 +44,24 @@ const draftGenerator = calls => async requests => {
   assert.equal(calls.count, 1, '缓存命中不得再次调用模型');
 }
 
+// 本轮练过的题面不能继续吃缓存；重新生成若仍是同题面，最终过滤也会排除。
+{
+  const local = storage();
+  const calls = { count: 0 };
+  const item = word('used@1', 'able to recover quickly', 'No usable example here at all.');
+  const options = modelOptions(draftGenerator(calls));
+  const first = await cache.prepareCachedRecallRound([item], options, local, 100);
+  const question = first.questions[0];
+  const surface = question.context
+    ? `${question.context.before}[[${question.answers[0] ?? ''}]]${question.context.after}`
+    : `def:${question.meaning}`;
+  const used = new Set([`${item.id}\u0001${surface}`]);
+  const second = await cache.prepareCachedRecallRound([item], { ...options, used }, local, 200);
+  assert.equal(calls.count, 2, 'used 题面应让旧缓存失效并重新请求模型');
+  assert.equal(second.questions.length, 0);
+  assert.match(second.skipped[0].reason, /刚练过/);
+}
+
 // 词条释义和例句有变化，指纹不匹配，旧题不能沿用。
 {
   const local = storage();
