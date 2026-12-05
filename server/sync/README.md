@@ -12,6 +12,8 @@ $env:SYNC_DB = 'D:\tmp\es-sync\sync.db'
 .\.venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8710
 ```
 
+macOS / Linux：把 `.\.venv\Scripts\python.exe` 换成 `.venv/bin/python`，`SYNC_DB` 换成如 `/tmp/es-sync/sync.db`。app 里的自检脚本（如 `node test-sync.mjs`）会自己找 Python：先看环境变量 `SYNC_PYTHON`，再找这里的 `.venv`，都没有就用 PATH 里的 `python3`/`python`（见 `app/dev/sync-server.mjs`）。
+
 除 `/health` 外，每个请求都须带 `X-App-Key`。空间请求还须带 `Authorization: Bearer <space_id>.<space_secret>`。数据库启用 WAL；每个空间的容量按同步行完整 JSON 的 UTF-8 字节数计算。`SYNC_SPACE_QUOTA_MB` 默认 50，`SYNC_MAX_SPACES` 默认 100，`SYNC_DB` 默认 `/opt/worddrip-sync/data/sync.db`。
 
 ## 服务器部署（本项目不执行）

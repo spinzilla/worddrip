@@ -1,0 +1,77 @@
+# 自动自检：每次推到 main 或开 PR 时，在 GitHub 的 Linux 机器上跑一遍
+#   1. 同步服务器单测（server/sync，pytest）
+#   2. 前端打包（vite build，顺便给 Rust 准备 dist）
+#   3. npm run check = 类型检查 + app 下全部 test-*.mjs 自检脚本
+#      （其中几个会调 cargo test 和 Playwright，所以下面先装好 Rust、Tauri 的 Linux 依赖和 Playwright）
+name: 自检
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      # ---- 同步服务器 ----
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'   # 服务器上的版本（见 docs/tasks/070）
+          cache: pip
+          cache-dependency-path: server/sync/requirements*.txt
+      - name: 装同步服务器依赖
+        run: pip install -r server/sync/requirements.txt -r server/sync/requirements-dev.txt
+      - name: 同步服务器单测
+        working-directory: server/sync
+        run: python -m pytest -q
+      # test-sync.mjs 会自己起这个服务；没有 .venv 时它用 PATH 里的 python3（见 app/dev/sync-server.mjs）
+
+      # ---- 前端 ----
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: 装前端依赖
+        working-directory: app
+        run: npm ci
+      - name: 前端打包
+        working-directory: app
+        run: npm run build
+
+      # ---- Rust（部分自检脚本会跑 cargo test --offline --locked）----
+      - name: 装 Tauri 在 Linux 上需要的系统库
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+      - name: 装 Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - name: 预先下载 crates（自检脚本用 --offline，不会自己联网下载）
+        working-directory: app/src-tauri
+        run: cargo fetch --locked
+
+      # ---- Playwright（test-wordvoice.mjs 用 GitHub 机器自带的 Chrome）----
+      - name: 装 Playwright 到自检脚本找的位置
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: npm install --prefix ~/.cache/linguaclip-e2e --no-audit --no-fund playwright
+
+      # ---- 总自检 ----
+      - name: 类型检查 + 全部自检脚本
+        working-directory: app
+        run: npm run check

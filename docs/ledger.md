@@ -255,3 +255,4 @@
 - 2026/11/26 19:49:15 113-复检题卡滚入屏幕与查词失败文案：实现 @opencode-luna，验收 @claude-haiku，通过但有 3 条警告（返工 0 次），花费 $0.03，待你看
 - 2026-11-28 114 趁热造句改成给场景自己写：结果页每个词一句中文场景（整轮 1 次批量请求，没配 AI 用固定模板）+ 输入框，不再自动出 AI 例句；小卡底部「看个参考句」点了才请求该词例句并可存；tsc/build、106/107/103/108 桌面 e2e 通过，未跑真机；验收中
 - 2026/11/28 08:03:31 114-趁热造句改成给场景自己写：实现 @claude-sonnet，验收 @opencode-luna，通过但有 1 条警告（返工 0 次），花费 $1.82，待你看
+- 2026-12-05 自检跨平台 + GitHub Actions：test-sync 和同步联调脚本不再写死 `.venv\Scripts\python.exe` 和 `D:\tmp\es-sync`（新 `app/dev/sync-server.mjs`）；Linux 上等同步服务真退出再测「服务停了」；package-lock 的下载地址从 npmmirror 换回 npmjs（国内装包照旧加 `--registry=https://registry.npmmirror.com`）；新增 `.github/workflows/check.yml`（pytest + build + npm run check）。云端 Linux：pytest 22 过，check 78 个里 74 过，剩 4 个缺 Rust 依赖/Playwright/Node 26，留给 Actions 验证 @claude
