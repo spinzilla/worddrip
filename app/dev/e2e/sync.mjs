@@ -1,5 +1,5 @@
 // 071 真实应用联调：两个隔离数据目录 A、B 各启动真实 Tauri 窗口，窗口里调前端 utils/sync 的 syncNow，
-// 后端是本机起的 server/sync（临时库在 D:\tmp\es-sync\）。词库用 node:sqlite 直接核对 / 种数据（触发器在库里，照样记账）。
+// 后端是本机起的 server/sync（临时库位置见 dev/sync-server.mjs）。词库用 node:sqlite 直接核对 / 种数据（触发器在库里，照样记账）。
 // 整库搬家走真实命令 vocab_library_export / vocab_library_import（不走文件对话框）。
 //   node dev/e2e/sync.mjs
 import { spawn } from 'node:child_process';
@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { connect } from './cdp.mjs';
 import { start, stop } from './launch.mjs';
+import { syncPython, syncScratchDir } from '../sync-server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..', '..', 'server', 'sync');
@@ -18,10 +19,9 @@ const SERVER = `http://127.0.0.1:${PORT}`;
 const PROXY_PORT = 8714;
 const URL = `http://127.0.0.1:${PROXY_PORT}`; // 窗口里的浏览器 fetch 要 CORS，服务本身没有，所以中间放一个加 CORS 头的转发
 const APP_KEY = 'test-app-key';
-const dbFile = 'D:\\tmp\\es-sync\\e2e-071.db';
-fs.mkdirSync('D:\\tmp\\es-sync', { recursive: true });
+const dbFile = path.join(syncScratchDir(), 'e2e-071.db');
 for (const f of [dbFile, dbFile + '-wal', dbFile + '-shm']) fs.rmSync(f, { force: true });
-const server = spawn(path.join(root, '.venv', 'Scripts', 'python.exe'), ['-m', 'uvicorn', 'app:app', '--port', String(PORT)], {
+const server = spawn(syncPython(root), ['-m', 'uvicorn', 'app:app', '--port', String(PORT)], {
   cwd: root, env: { ...process.env, SYNC_APP_KEY: APP_KEY, SYNC_DB: dbFile }, stdio: 'ignore',
 });
 const proxy = http.createServer(async (req, res) => {

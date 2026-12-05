@@ -1,7 +1,7 @@
 /**
  * 071 前端同步代码检查：同步码编码/解码（纯函数）+ 对着真实的本机同步服务（server/sync）走联网流程。
  * 本机词库那一半在 Rust（cargo test vocab 已覆盖），这里用内存里的「假核心」代替 sync_* 命令，只验证联网这一半。
- * 运行：node test-sync.mjs        （会自己用 server/sync/.venv 起服务，端口 8711，库放 D:\tmp\es-sync\）
+ * 运行：node test-sync.mjs        （会自己起 server/sync 服务，端口 8711；Python 和临时库位置见 dev/sync-server.mjs）
  */
 import { build } from 'esbuild';
 import assert from 'node:assert/strict';
@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { syncPython, syncScratchDir } from './dev/sync-server.mjs';
 
 const out = join(tmpdir(), `sync-${process.pid}.mjs`);
 await build({
@@ -45,11 +46,10 @@ ok(`抄错任意一位都报「同步码有误」（试了 ${plain.length} 个�
 // ── 起本机服务 ──
 const root = resolve('..', 'server', 'sync');
 const port = 8711;
-const dbFile = 'D:\\tmp\\es-sync\\test-sync-071.db';
-fs.mkdirSync('D:\\tmp\\es-sync', { recursive: true });
+const dbFile = join(syncScratchDir(), 'test-sync-071.db');
 for (const f of [dbFile, dbFile + '-wal', dbFile + '-shm']) fs.rmSync(f, { force: true });
 const APP_KEY = 'test-app-key';
-const py = join(root, '.venv', 'Scripts', 'python.exe');
+const py = syncPython(root);
 const server = spawn(py, ['-m', 'uvicorn', 'app:app', '--port', String(port)], { cwd: root, env: { ...process.env, SYNC_APP_KEY: APP_KEY, SYNC_DB: dbFile }, stdio: 'ignore' });
 const url = `http://127.0.0.1:${port}`;
 try {
@@ -127,7 +127,10 @@ try {
   assert.match(gone.error, /已被删除/);
   ok('删除空间后再同步 → 401 说明');
 } finally {
+  // Linux/macOS 上 kill 只是发 SIGTERM，uvicorn 要过一会儿才真退出；等它退干净，下面「服务停了」那段才测得准
+  const exited = server.exitCode !== null || server.signalCode !== null ? null : new Promise(r => server.once('exit', r));
   server.kill();
+  await exited;
 }
 
 // 服务停了：网络错误是中文的，不抛、不带地址

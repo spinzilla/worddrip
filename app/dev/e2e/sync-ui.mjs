@@ -1,5 +1,5 @@
 // 072 同步界面真实联调：窗口 A（电脑 1280×900）、B（手机 UA 390×844）、C（第三个，测名额满），
-// 后端是本机起的 server/sync（SYNC_MAX_SPACES=1，临时库在 D:\tmp\es-sync\）。
+// 后端是本机起的 server/sync（SYNC_MAX_SPACES=1，临时库位置见 dev/sync-server.mjs）。
 //   node dev/e2e/sync-ui.mjs
 // 窗口里 http 插件关着，所以用开发版的 window.__ES_E2E_HTTP_FETCH__（浏览器 fetch）+ 一个带 CORS 头的转发。
 import { spawn } from 'node:child_process';
@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { connect } from './cdp.mjs';
 import { start, stop } from './launch.mjs';
+import { syncPython, syncScratchDir } from '../sync-server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..', '..', 'server', 'sync');
@@ -17,14 +18,14 @@ const PORT = 8723; const PROXY_PORT = 8724;
 const SERVER = `http://127.0.0.1:${PORT}`;
 const URL = `http://127.0.0.1:${PROXY_PORT}`;
 const APP_KEY = 'test-app-key-072';
-const dbFile = 'D:\\tmp\\es-sync\\e2e-072.db';
-const OUT = 'D:\\tmp\\es-sync\\out-072';
+const dbFile = path.join(syncScratchDir(), 'e2e-072.db');
+const OUT = path.join(syncScratchDir(), 'out-072');
 fs.mkdirSync(OUT, { recursive: true });
 for (const f of [dbFile, dbFile + '-wal', dbFile + '-shm']) fs.rmSync(f, { force: true });
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 let serverProc;
 const startServer = async () => {
-  serverProc = spawn(path.join(root, '.venv', 'Scripts', 'python.exe'), ['-m', 'uvicorn', 'app:app', '--port', String(PORT)], {
+  serverProc = spawn(syncPython(root), ['-m', 'uvicorn', 'app:app', '--port', String(PORT)], {
     cwd: root, env: { ...process.env, SYNC_APP_KEY: APP_KEY, SYNC_DB: dbFile, SYNC_MAX_SPACES: '1' }, stdio: 'ignore',
   });
   for (let i = 0; i < 50; i++) {

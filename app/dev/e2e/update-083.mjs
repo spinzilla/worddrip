@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { connect } from './cdp.mjs';
 import { start, stop } from './launch.mjs';
 import { serveRelease } from '../update-server.mjs';
+import { syncPython } from '../sync-server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..', '..', 'server', 'sync');
@@ -22,7 +23,7 @@ try { const m = fs.readFileSync(path.join(here, '..', '..', '.env.local'), 'utf8
 const runDir = path.join('D:/tmp/es-e2e', `update-083-${Date.now()}`);
 fs.mkdirSync(runDir, { recursive: true });
 const dbFile = path.join(runDir, 'sync.db');
-const server = spawn(path.join(root, '.venv', 'Scripts', 'python.exe'), ['-m', 'uvicorn', 'app:app', '--port', String(PORT)], {
+const server = spawn(syncPython(root), ['-m', 'uvicorn', 'app:app', '--port', String(PORT)], {
   cwd: root, env: { ...process.env, SYNC_APP_KEY: APP_KEY, SYNC_DB: dbFile }, stdio: 'ignore',
 });
 const requests = [];
