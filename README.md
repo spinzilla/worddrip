@@ -35,12 +35,12 @@
 
 ## 下载
 
-当前版本 **0.11.1**：
+当前版本 **0.11.9**：
 
 | 平台 | 下载 | 说明 |
 |---|---|---|
-| Windows 10/11（64 位） | [WordDrip_0.11.1_x64-setup.exe](https://vocab.uestceee.art/worddrip-updates/0.11.1/WordDrip_0.11.1_x64-setup.exe) | 按当前用户安装，不需要管理员。安装包没有微软代码签名，第一次运行 SmartScreen 可能拦一下，点「更多信息 → 仍要运行」。 |
-| 安卓 7.0+（arm64） | [worddrip-0.11.1.apk](https://vocab.uestceee.art/worddrip-updates/0.11.1/worddrip-0.11.1.apk) | 需要允许「安装未知应用」。 |
+| Windows 10/11（64 位） | [WordDrip_0.11.9_x64-setup.exe](https://vocab.uestceee.art/worddrip-updates/0.11.9/WordDrip_0.11.9_x64-setup.exe) | 按当前用户安装，不需要管理员。安装包没有微软代码签名，第一次运行 SmartScreen 可能拦一下，点「更多信息 → 仍要运行」。 |
+| 安卓 7.0+（arm64） | [worddrip-0.11.9.apk](https://vocab.uestceee.art/worddrip-updates/0.11.9/worddrip-0.11.9.apk) | 需要允许「安装未知应用」。 |
 
 装好以后，新版本会在应用里自动提示。
 
