@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -185,20 +185,22 @@ assert.deepEqual(longTermParsed.words.map(word => [word.status, word.level, word
 ], 'Markdown 往返必须保留 L5–L7 状态和到期日');
 
 // 标准 6：D:\english 是真实来源，只读复制到临时目录；可用环境变量指定换机后的来源根目录。
+// 没指定环境变量、默认的 D:\english 也不存在（比如 GitHub Actions、别的电脑）时跳过这一项；指定了却找不到照样报错。
 const realSourceDir = process.env.ES_VOCAB_REAL_SOURCE_DIR || 'D:\\english';
-scenarios.push(runRoundTrip(
-  'real-source-copy',
-  join(realSourceDir, '词汇', '学术升级库.md'),
-  join(realSourceDir, '词汇复习库.md'),
-));
+const realUpgrade = join(realSourceDir, '词汇', '学术升级库.md');
+const realReview = join(realSourceDir, '词汇复习库.md');
+const realSkipped = !process.env.ES_VOCAB_REAL_SOURCE_DIR && !(existsSync(realUpgrade) && existsSync(realReview));
+if (realSkipped) console.log(`real data skipped: ${realSourceDir} 不存在`);
+else scenarios.push(runRoundTrip('real-source-copy', realUpgrade, realReview));
 const evidence = {
   evidenceVersion: 2,
   runDir,
   realSourceDir,
+  realSkipped,
   scenarios,
 };
 writeFileSync(join(runDir, 'evidence.json'), JSON.stringify(evidence, null, 2));
-console.log(`vocab export: fixture 与真实来源只读副本均通过；证据：${join(runDir, 'evidence.json')}`);
+console.log(`vocab export: fixture${realSkipped ? '通过（真实来源跳过）' : ' 与真实来源只读副本均通过'}；证据：${join(runDir, 'evidence.json')}`);
 
 
 // 原生保存框选择已有文件时，Windows 还会弹「是否覆盖」确认框。
